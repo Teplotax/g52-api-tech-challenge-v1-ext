@@ -1,8 +1,9 @@
-summary: Exemplo de resposta para consulta de um veículo
 value:
+  id: 1
   clienteId: 1
-  placa: "FSC1123S"
+  placa: "FSC1123"
   marca: "Volkswagen"
+  modeloId: 1
   modelo: "Gol"
   cor: "Branco"
   ano: 2011

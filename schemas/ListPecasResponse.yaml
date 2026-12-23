@@ -1,0 +1,4 @@
+type: array
+description: Peças, sem as aplicações
+items:
+  $ref: ./PecaResponse.yaml

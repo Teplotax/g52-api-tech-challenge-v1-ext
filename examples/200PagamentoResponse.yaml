@@ -1,0 +1,13 @@
+value:
+  id: 1
+  osId: 1
+  status: "PENDENTE"
+  valor: 740.0
+  link: "https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=123"
+  mpPagamentoId: null
+  metodo: null
+  detalhe: null
+  expiraEm: "2026-12-23T12:00:00"
+  criadoEm: "2026-12-22T12:00:00"
+  atualizadoEm: "2026-12-22T12:00:00"
+  estornos: []
