@@ -1,0 +1,16 @@
+value:
+  sku: "PASTILHA-GOL"
+  ean: "7891234560016"
+  nome: "Pastilha de freio dianteira"
+  tipoPeca: "PASTILHA_FREIO"
+  preco: 60.0
+  estoque: 20
+  reservado: 4
+  disponivel: 16
+  estoqueMinimo: 4
+  aplicacoes:
+    - modeloId: 1
+      modelo: "Gol"
+      anoInicio: 2008
+      anoFim: 2016
+      quantidade: 4

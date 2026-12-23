@@ -1,0 +1,88 @@
+type: object
+properties:
+  id:
+    type: integer
+    format: int64
+    description: Identificador da OS
+  status:
+    type: string
+    description: Status atual da OS
+    enum:
+      - RECEBIDA
+      - EM_DIAGNOSTICO
+      - AGUARDANDO_APROVACAO
+      - AGUARDANDO_AQUISICAO
+      - AGUARDANDO_PAGAMENTO
+      - APROVADA
+      - EM_EXECUCAO
+      - FINALIZADA
+      - ENTREGUE
+      - CANCELADA
+      - DEVOLVIDO
+  complexidade:
+    type: string
+    description: Definida no diagnóstico, pelas horas técnicas
+    enum:
+      - BAIXA
+      - MEDIA
+      - ALTA
+  clienteId:
+    type: integer
+    format: int64
+    description: Identificador do cliente
+  clienteNomeSocial:
+    type: string
+    description: Nome social do cliente
+  clienteDocumento:
+    type: string
+    description: Documento do cliente
+  veiculoId:
+    type: integer
+    format: int64
+    description: Identificador do veículo
+  veiculoPlaca:
+    type: string
+    description: Placa do veículo
+  sintomas:
+    type: string
+    description: Descrição dos sintomas
+  tagChave:
+    type: string
+    description: Tag da chave na oficina
+  valorOrcamento:
+    type: number
+    format: decimal
+    description: Valor do orçamento, a partir de AGUARDANDO_APROVACAO
+  valorAprovado:
+    type: number
+    format: decimal
+    description: Valor dos serviços aprovados pelo cliente
+  criadaEm:
+    type: string
+    format: date-time
+    description: Data e hora de criação da OS
+  historico:
+    type: array
+    description: Histórico de status
+    items:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Status
+          enum:
+            - RECEBIDA
+            - EM_DIAGNOSTICO
+            - AGUARDANDO_APROVACAO
+            - AGUARDANDO_AQUISICAO
+            - AGUARDANDO_PAGAMENTO
+            - APROVADA
+            - EM_EXECUCAO
+            - FINALIZADA
+            - ENTREGUE
+            - CANCELADA
+            - DEVOLVIDO
+        createdAt:
+          type: string
+          format: date-time
+          description: Quando a OS entrou no status

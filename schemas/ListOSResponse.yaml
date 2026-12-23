@@ -2,7 +2,7 @@ type: object
 properties:
   content:
     type: array
-    description: Lista de ordens de serviço da página atual
+    description: Ordens de serviço da página, sem o histórico
     items:
       type: object
       properties:
@@ -17,13 +17,21 @@ properties:
             - RECEBIDA
             - EM_DIAGNOSTICO
             - AGUARDANDO_APROVACAO
-            - APROVADA
             - AGUARDANDO_AQUISICAO
+            - AGUARDANDO_PAGAMENTO
+            - APROVADA
             - EM_EXECUCAO
             - FINALIZADA
             - ENTREGUE
             - CANCELADA
             - DEVOLVIDO
+        complexidade:
+          type: string
+          description: Definida no diagnóstico, pelas horas técnicas
+          enum:
+            - BAIXA
+            - MEDIA
+            - ALTA
         clienteId:
           type: integer
           format: int64
@@ -41,23 +49,24 @@ properties:
         veiculoPlaca:
           type: string
           description: Placa do veículo
-        complexidade:
-          type: string
-          description: Complexidade da OS
         sintomas:
           type: string
           description: Descrição dos sintomas
         tagChave:
           type: string
-          description: Tag chave da OS
+          description: Tag da chave na oficina
+        valorOrcamento:
+          type: number
+          format: decimal
+          description: Valor do orçamento, a partir de AGUARDANDO_APROVACAO
+        valorAprovado:
+          type: number
+          format: decimal
+          description: Valor dos serviços aprovados pelo cliente
         criadaEm:
           type: string
           format: date-time
           description: Data e hora de criação da OS
-        precoTotal:
-          type: number
-          format: decimal
-          description: Preço total da OS
   page:
     type: integer
     description: Número da página atual

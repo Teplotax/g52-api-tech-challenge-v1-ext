@@ -27,9 +27,8 @@ resource "aws_api_gateway_stage" "this" {
   deployment_id = aws_api_gateway_deployment.this.id
   stage_name    = var.environment
 
-  # destino de cada stage: app (nlb), mailpit e lambdas do ambiente
+  # destino de cada stage: mailpit e lambdas do ambiente; o albHost quem grava é o pipeline
   variables = {
-    appHost            = replace(var.app_base_url, "/^https?:\\/\\//", "")
     mailpitHost        = replace(var.mailpit_base_url, "/^https?:\\/\\//", "")
     authFunction       = var.auth_function_name
     authorizerFunction = var.authorizer_function_name
@@ -53,6 +52,11 @@ resource "aws_api_gateway_stage" "this" {
   }
 
   tags = local.common_tags
+
+  # o alb muda de dns quando é recriado, e o deploy de cada serviço corrige o valor direto na stage
+  lifecycle {
+    ignore_changes = [variables["albHost"]]
+  }
 }
 
 # saíram daqui: a role de log da conta foi pro g52-infra-gateway (é uma só pros 3 stages)
