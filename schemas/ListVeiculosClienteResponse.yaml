@@ -5,9 +5,11 @@ items:
   properties:
     id:
       type: integer
+      format: int64
       description: Identificador do veículo
     clienteId:
       type: integer
+      format: int64
       description: Identificador do cliente proprietário do veículo
     placa:
       type: string
@@ -15,6 +17,10 @@ items:
     marca:
       type: string
       description: Marca do veículo
+    modeloId:
+      type: integer
+      format: int64
+      description: Identificador do modelo
     modelo:
       type: string
       description: Modelo do veículo

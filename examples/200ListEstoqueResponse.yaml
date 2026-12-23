@@ -1,0 +1,9 @@
+value:
+  - sku: "PASTILHA-GOL"
+    nome: "Pastilha de freio dianteira"
+    tipo: "PECA"
+    estoque: 20
+    reservado: 4
+    disponivel: 16
+    estoqueMinimo: 4
+    abaixoDoMinimo: false

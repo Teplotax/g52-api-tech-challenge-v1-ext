@@ -1,0 +1,34 @@
+type: object
+properties:
+  id:
+    type: integer
+    format: int64
+    description: Identificador do serviço
+  nome:
+    type: string
+    description: Nome do serviço
+  horasTecnicas:
+    type: number
+    format: decimal
+    description: Horas técnicas do serviço
+    minimum: 0
+  pecas:
+    type: array
+    description: Tipos de peça que o serviço usa; a peça exata sai do modelo e ano do veículo
+    items:
+      type: object
+      required:
+        - tipoPeca
+        - quantidade
+      properties:
+        tipoPeca:
+          $ref: ./TipoPeca.yaml
+        quantidade:
+          type: integer
+          description: Quantidade
+          minimum: 1
+  insumos:
+    type: array
+    description: Tipos de insumo que o serviço usa
+    items:
+      $ref: ./TipoInsumo.yaml

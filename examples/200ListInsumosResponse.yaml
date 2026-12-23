@@ -1,0 +1,12 @@
+value:
+  - sku: "FLUIDO-DOT4"
+    ean: "7891234560108"
+    nome: "Fluido de freio DOT 4"
+    tipoInsumo: "FLUIDO_FREIO"
+    preco: 50.0
+    estoque: 10
+    reservado: 4
+    disponivel: 6
+    estoqueMinimo: 2
+    quantidadeEmbalagem: 500
+    unidadeDeMedida: "ML"

@@ -1,0 +1,4 @@
+type: array
+description: Insumos, sem as aplicações
+items:
+  $ref: ./InsumoResponse.yaml

@@ -1,0 +1,30 @@
+type: object
+description: Modelo e anos em que o item serve
+required:
+  - modeloId
+  - modelo
+  - anoInicio
+  - anoFim
+  - quantidade
+properties:
+  modeloId:
+    type: integer
+    format: int64
+    description: Identificador do modelo, de GET /marcas/{marcaId}/modelos
+  modelo:
+    type: string
+    description: Nome do modelo
+  anoInicio:
+    type: integer
+    description: Primeiro ano atendido
+    minimum: 1900
+    maximum: 2100
+  anoFim:
+    type: integer
+    description: Último ano atendido
+    minimum: 1900
+    maximum: 2100
+  quantidade:
+    type: integer
+    description: Quantidade por serviço
+    minimum: 1

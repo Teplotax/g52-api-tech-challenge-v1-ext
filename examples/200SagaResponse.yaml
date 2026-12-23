@@ -1,0 +1,27 @@
+value:
+  id: "7f0c2f0e-5d0b-4d0c-9a55-0c2f6d1e4b10"
+  osId: 1
+  estado: "EM_ANDAMENTO"
+  passoAtual: "DIAGNOSTICO"
+  prazo: null
+  compensacoesPendentes: []
+  motivo: null
+  criadoEm: "2026-12-22T10:00:00"
+  atualizadoEm: "2026-12-22T10:00:02"
+  eventos:
+    - tipo: "COMANDO"
+      mensagem: "IniciarDiagnostico"
+      messageId: "7f0c2f0e-5d0b-4d0c-9a55-0c2f6d1e4b11"
+      payload:
+        veiculo:
+          placa: "FSC1123"
+          modeloId: 1
+          modelo: "Gol"
+          ano: 2011
+        observacoes: "Barulho ao frear"
+      ocorridoEm: "2026-12-22T10:00:00"
+    - tipo: "RESPOSTA"
+      mensagem: "DiagnosticoIniciado"
+      messageId: "7f0c2f0e-5d0b-4d0c-9a55-0c2f6d1e4b12"
+      payload: {}
+      ocorridoEm: "2026-12-22T10:00:02"

@@ -1,80 +1,48 @@
 type: object
-properties:
-  sku:
-    type: string
-    description: SKU (Stock Keeping Unit) utilizado para identificação interna do insumo
-
-  ean:
-    type: string
-    description: Código EAN (European Article Number) do insumo
-
-  nome:
-    type: string
-    description: Nome ou descrição do insumo
-
-  preco:
-    type: number
-    format: decimal
-    description: Preço unitário do insumo
-
-  estoque:
-    type: integer
-    minimum: 0
-    description: Quantidade disponível em estoque
-
-  estoqueMinimo:
-    type: integer
-    minimum: 0
-    description: Quantidade mínima recomendada para reposição de estoque
-
-  tipoInsumo:
-    $ref: './TipoInsumo.yaml'
-
-  quantidadeEmbalagem:
-    type: number
-    format: decimal
-    description: Quantidade por embalagem (ex. litros, gramas)
-
-  unidadeDeMedida:
-    $ref: './UnidadeDeMedida.yaml'
-
-  aplicacoes:
-    type: array
-    description: Lista de veículos/modelos compatíveis com o insumo
-    items:
-      type: object
-      properties:
-        modeloId:
-          type: integer
-          format: int64
-          description: Identificador do modelo compatível
-
-        anoInicio:
-          type: integer
-          minimum: 1000
-          maximum: 9999
-          description: Ano inicial de compatibilidade
-
-        anoFim:
-          type: integer
-          minimum: 1000
-          maximum: 9999
-          description: Ano final de compatibilidade
-
-        quantidade:
-          type: integer
-          minimum: 0
-          description: Quantidade do insumo utilizada na aplicação
-      required:
-        - modeloId
-        - anoInicio
-        - anoFim
-        - quantidade
-
 required:
   - sku
   - ean
   - nome
-  - preco
   - tipoInsumo
-  - aplicacoes
+  - preco
+  - estoque
+  - estoqueMinimo
+  - quantidadeEmbalagem
+  - unidadeDeMedida
+properties:
+  sku:
+    type: string
+    description: Código do item, de 3 a 50 letras maiúsculas, números, _ ou -
+    pattern: '^[A-Z0-9_-]{3,50}$'
+  ean:
+    type: string
+    description: Código de barras EAN-13
+  nome:
+    type: string
+    description: Nome do item
+  tipoInsumo:
+    $ref: ./TipoInsumo.yaml
+  preco:
+    type: number
+    format: decimal
+    description: Preço unitário
+    minimum: 0
+  estoque:
+    type: integer
+    description: Estoque inicial
+    minimum: 0
+  estoqueMinimo:
+    type: integer
+    description: Estoque mínimo
+    minimum: 0
+  quantidadeEmbalagem:
+    type: number
+    format: decimal
+    description: Quantidade por embalagem
+  unidadeDeMedida:
+    $ref: ./UnidadeDeMedida.yaml
+  aplicacoes:
+    type: array
+    description: Modelos e anos em que o item serve
+    items:
+      $ref: ./AplicacaoRequest.yaml

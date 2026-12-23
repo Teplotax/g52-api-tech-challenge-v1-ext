@@ -1,0 +1,36 @@
+value:
+  id: 1
+  osId: 1
+  status: "APROVADO"
+  cliente:
+    nome: "Maria Oliveira"
+    email: "maria.oliveira@email.com"
+    documento: "55563271064"
+  veiculo:
+    placa: "FSC1123"
+    modelo: "Gol"
+    ano: 2011
+  precoHora: 150.0
+  total: 740.0
+  totalAprovado: 740.0
+  motivo: null
+  criadoEm: "2026-12-22T11:00:00"
+  decididoEm: "2026-12-22T12:00:00"
+  servicos:
+    - servicoId: 2
+      nome: "Revisão de freios"
+      horasTecnicas: 3.0
+      precoHoras: 450.0
+      total: 740.0
+      aprovado: true
+      itens:
+        - sku: "PASTILHA-GOL"
+          nome: "Pastilha de freio dianteira"
+          tipo: "PECA"
+          quantidade: 4
+          precoUnitario: 60.0
+        - sku: "FLUIDO-DOT4"
+          nome: "Fluido de freio DOT 4"
+          tipo: "INSUMO"
+          quantidade: 1
+          precoUnitario: 50.0

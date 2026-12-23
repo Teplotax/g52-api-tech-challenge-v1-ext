@@ -1,0 +1,119 @@
+type: object
+properties:
+  id:
+    type: integer
+    format: int64
+    description: Identificador do orçamento
+  osId:
+    type: integer
+    format: int64
+    description: Identificador da OS
+  status:
+    type: string
+    description: Status do orçamento
+    enum:
+      - AGUARDANDO_APROVACAO
+      - APROVADO
+      - RECUSADO
+      - CANCELADO
+  cliente:
+    type: object
+    description: Cópia do cadastro no momento do orçamento
+    properties:
+      nome:
+        type: string
+        description: Nome
+      email:
+        type: string
+        description: E-mail
+      documento:
+        type: string
+        description: CPF ou CNPJ
+  veiculo:
+    type: object
+    properties:
+      placa:
+        type: string
+        description: Placa
+      modelo:
+        type: string
+        description: Modelo
+      ano:
+        type: integer
+        description: Ano
+  precoHora:
+    type: number
+    format: decimal
+    description: Preço da hora técnica
+  total:
+    type: number
+    format: decimal
+    description: Total do orçamento
+  totalAprovado:
+    type: number
+    format: decimal
+    description: Total dos serviços aprovados
+  motivo:
+    type: string
+    description: Motivo da recusa ou do cancelamento
+  criadoEm:
+    type: string
+    format: date-time
+    description: Quando foi gerado
+  decididoEm:
+    type: string
+    format: date-time
+    description: Quando foi aprovado, recusado ou cancelado
+  servicos:
+    type: array
+    description: Serviços orçados
+    items:
+      type: object
+      properties:
+        servicoId:
+          type: integer
+          format: int64
+          description: Identificador do serviço no catálogo
+        nome:
+          type: string
+          description: Nome do serviço
+        horasTecnicas:
+          type: number
+          format: decimal
+          description: Horas técnicas
+        precoHoras:
+          type: number
+          format: decimal
+          description: Preço da mão de obra
+        total:
+          type: number
+          format: decimal
+          description: Total do serviço
+        aprovado:
+          type: boolean
+          description: Se o cliente aprovou; vazio antes da decisão
+        itens:
+          type: array
+          description: Peças e insumos
+          items:
+            type: object
+            properties:
+              sku:
+                type: string
+                description: SKU do item
+              nome:
+                type: string
+                description: Nome do item
+              tipo:
+                type: string
+                description: Tipo do item
+                enum:
+                  - PECA
+                  - INSUMO
+              quantidade:
+                type: integer
+                description: Quantidade
+              precoUnitario:
+                type: number
+                format: decimal
+                description: Preço unitário

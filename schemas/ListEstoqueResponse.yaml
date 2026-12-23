@@ -1,0 +1,4 @@
+type: array
+description: Saldo de peças e insumos
+items:
+  $ref: ./EstoqueResponse.yaml

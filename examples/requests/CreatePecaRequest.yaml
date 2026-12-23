@@ -1,14 +1,14 @@
-summary: Exemplo de request para criação de uma peça
 value:
-  sku: FILTRO_OLEO_01100
-  ean: "78913420103231122"
-  nome: Filtro de óleo X
-  preco: 17.90
-  estoque: 50
-  estoqueMinimo: 5
-  tipoPeca: FILTRO_OLEO
-
+  sku: "PASTILHA-GOL"
+  ean: "7891234560016"
+  nome: "Pastilha de freio dianteira"
+  tipoPeca: "PASTILHA_FREIO"
+  preco: 60.0
+  estoque: 20
+  estoqueMinimo: 4
   aplicacoes:
     - modeloId: 1
-      anoInicio: 2010
-      anoFim: 2017
+      modelo: "Gol"
+      anoInicio: 2008
+      anoFim: 2016
+      quantidade: 4

@@ -2,15 +2,17 @@ type: object
 properties:
   content:
     type: array
-    description: Lista de veiculos
+    description: Veículos da página
     items:
       type: object
       properties:
         id:
           type: integer
+          format: int64
           description: Identificador do veículo
         clienteId:
           type: integer
+          format: int64
           description: Identificador do cliente proprietário do veículo
         placa:
           type: string
@@ -18,6 +20,10 @@ properties:
         marca:
           type: string
           description: Marca do veículo
+        modeloId:
+          type: integer
+          format: int64
+          description: Identificador do modelo
         modelo:
           type: string
           description: Modelo do veículo
@@ -29,13 +35,14 @@ properties:
           description: Ano de fabricação do veículo
   page:
     type: integer
-    description: Número da página
+    description: Número da página atual
   size:
     type: integer
-    description: Número de clientes por página
+    description: Tamanho da página
   totalElements:
     type: integer
-    description: Número total de clientes
+    format: int64
+    description: Total de elementos
   totalPages:
     type: integer
-    description: Número total de páginas
+    description: Total de páginas

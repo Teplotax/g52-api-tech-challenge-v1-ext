@@ -1,0 +1,8 @@
+value:
+  nome: "Revisão de freios"
+  horasTecnicas: 3.0
+  pecas:
+    - tipoPeca: "PASTILHA_FREIO"
+      quantidade: 1
+  insumos:
+    - "FLUIDO_FREIO"

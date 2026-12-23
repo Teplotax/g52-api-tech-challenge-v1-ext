@@ -1,45 +1,14 @@
 value:
   id: 1
-  status: RECEBIDA
-  complexidade: BAIXA
-  sintomas: Barulho ao frear e vibração no volante em altas velocidades
+  status: "RECEBIDA"
   clienteId: 1
-  clienteNomeSocial: João Silva
+  clienteNomeSocial: "Maria Oliveira"
+  clienteDocumento: "55563271064"
   veiculoId: 1
-  veiculoPlaca: ABC1D23
-  tagChave: "001"
-  criadaEm: "2024-06-01T10:00:00"
-  precoTotal: 485.00
-  servicosDesejados:
-    - id: 1
-      servico: Revisão de freios
-      precoTotal: 320.00
-      precoHorasTecnicas: 120.00
-      pecas:
-        - peca: Pastilha de freio dianteira
-          ean: 7891234560001
-          quantidade: 4
-          precoUnitario: 35.00
-          precoTotal: 140.00
-        - peca: Disco de freio dianteiro
-          ean: 7891234560002
-          quantidade: 2
-          precoUnitario: 30.00
-          precoTotal: 60.00
-      insumos:
-        - insumo: Fluido de freio DOT 4
-          ean: 7891234560010
-          quantidade: 1
-          precoUnitario: 25.00
-          precoTotal: 25.00
-    - id: 2
-      servico: Balanceamento de rodas
-      precoTotal: 165.00
-      precoHorasTecnicas: 80.00
-      pecas: []
-      insumos:
-        - insumo: Massa de balanceamento
-          ean: 7891234560011
-          quantidade: 2
-          precoUnitario: 12.50
-          precoTotal: 25.00
+  veiculoPlaca: "FSC1123"
+  sintomas: "Barulho ao frear"
+  tagChave: "A12"
+  criadaEm: "2026-12-22T10:00:00"
+  historico:
+    - status: "RECEBIDA"
+      createdAt: "2026-12-22T10:00:00"

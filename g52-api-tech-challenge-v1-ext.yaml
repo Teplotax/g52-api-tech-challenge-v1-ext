@@ -3,73 +3,49 @@ info:
   title: API G52 Tech Challenge
   description: |
     API de gerenciamento de ordens de serviço para oficinas mecânicas. Permite controlar o ciclo de vida
-    completo de uma OS, desde a abertura até a entrega do veículo, além de gerenciar clientes, veículos,
-    peças, insumos e serviços cadastrados.
+    completo de uma OS, desde a abertura até a entrega do veículo, além de clientes, veículos, catálogo e estoque.
+
+    Três microsserviços atendem as rotas, e o OS Service coordena o fluxo entre eles com uma saga:
+
+    | Serviço | Rotas |
+    |---------|-------|
+    | **OS Service** | `/ordensDeServico`, `/clientes`, `/veiculos`, `/marcas` |
+    | **Billing Service** | `/ordensDeServico/{osId}/aprovar` e `/recusar`, `/orcamentos`, `/pagamentos`, `/aprovacao`, `/webhooks/mercadopago` |
+    | **Execution Service** | `/execucoes`, `/aquisicao`, `/servicos`, `/pecas`, `/insumos`, `/estoque` |
 
     ---
 
-    ## Ciclo de vida de uma OS
+    ## Fluxo de uma OS
 
-    Toda OS percorre um fluxo de status bem definido. As transições válidas são:
+    As etapas entre serviços são assíncronas: a resposta de uma chamada confirma só o que aquele serviço fez,
+    e o status da OS muda logo depois. Acompanhe em `GET /ordensDeServico/{osId}`.
 
-    | De | Para | Ação |
-    |----|------|------|
-    | `RECEBIDA` | `EM_DIAGNOSTICO` | Iniciar diagnóstico |
-    | `EM_DIAGNOSTICO` | `AGUARDANDO_APROVACAO` | Solicitar aprovação: envia orçamento por e-mail ao cliente |
-    | `AGUARDANDO_APROVACAO` | `APROVADA` | Cliente aprova o orçamento (total ou parcial) e há estoque reservado para todos os itens aprovados |
-    | `AGUARDANDO_APROVACAO` | `AGUARDANDO_AQUISICAO` | Cliente aprova, mas algum item aprovado não pôde ser reservado por falta de estoque: envia e-mail ao almoxarifado |
-    | `AGUARDANDO_AQUISICAO` | `APROVADA` | Almoxarifado confirma a aquisição dos itens em falta: repõe o estoque e reserva os itens pendentes |
-    | `APROVADA` | `EM_EXECUCAO` | Iniciar execução dos serviços |
-    | `EM_EXECUCAO` | `FINALIZADA` | Finalizar execução: consome estoque real e libera reservas |
-    | `FINALIZADA` | `ENTREGUE` | Entregar veículo: envia nota fiscal por e-mail e limpa tagChave |
-    | `CANCELADA` | `DEVOLVIDO` | Devolver veículo fisicamente: limpa tagChave |
-    | Qualquer status até `FINALIZADA` | `CANCELADA` | Cancelar OS: libera reservas de estoque |
-
-    > `ENTREGUE` e `DEVOLVIDO` são status terminais, nenhuma transição é permitida a partir deles.
+    | Passo | Quem chama | Status da OS |
+    |-------|------------|--------------|
+    | `POST /ordensDeServico` | Equipe | `RECEBIDA`, depois `EM_DIAGNOSTICO` |
+    | `POST /execucoes/{osId}/diagnostico` | Equipe | `AGUARDANDO_APROVACAO`, com o orçamento enviado por e-mail |
+    | `POST /ordensDeServico/{osId}/aprovar` ou o link do e-mail | Cliente | Reserva as peças. `AGUARDANDO_PAGAMENTO`, ou `AGUARDANDO_AQUISICAO` se faltar peça |
+    | Link do e-mail de compras (`/aquisicao/{osId}`) | Almoxarifado | `AGUARDANDO_PAGAMENTO`, só quando faltou peça |
+    | Pagamento no link do Mercado Pago | Cliente | `APROVADA`, quando o webhook confirma |
+    | `POST /execucoes/{osId}/iniciar` | Equipe | `EM_EXECUCAO` |
+    | `POST /execucoes/{osId}/finalizar` | Equipe | `FINALIZADA`, com baixa no estoque |
+    | `POST /ordensDeServico/{osId}/entregar` | Equipe | `ENTREGUE`, com nota fiscal. Se a OS foi cancelada, `DEVOLVIDO` |
 
     ---
 
-    ## Gestão de estoque
+    ## Cancelamento
 
-    O estoque de peças e insumos é controlado em duas camadas:
-
-    - **Estoque reservado** (`estoqueReservado`): reservado ao adicionar serviços à OS. Liberado ao cancelar ou finalizar.
-    - **Estoque real** (`estoque`): consumido definitivamente apenas na **finalização** da OS.
-
-    Se, no momento da aprovação, algum item aprovado não tiver estoque disponível suficiente, a OS não avança para
-    `APROVADA` e sim para `AGUARDANDO_AQUISICAO`. Um e-mail é enviado ao almoxarifado (`almoxarifado@teplocar.com.br`)
-    listando os itens e quantidades a adquirir, com um link para confirmar a aquisição. Ao confirmar, o estoque é
-    reposto, os itens ficam reservados e a OS avança para `APROVADA`.
-
-    Ao **cancelar** uma OS, o comportamento de liberação depende do status atual:
-    - Antes de `APROVADA` (RECEBIDA, EM_DIAGNOSTICO, AGUARDANDO_APROVACAO): libera a reserva de **todos** os serviços.
-    - A partir de `APROVADA` (APROVADA, AGUARDANDO_AQUISICAO, EM_EXECUCAO): libera apenas a reserva dos serviços **aprovados** que já estavam reservados.
+    A OS é cancelada quando o cliente recusa o orçamento, a aquisição é recusada, o pagamento falha, um prazo vence
+    ou a equipe chama `POST /ordensDeServico/{osId}/cancelar`. A saga desfaz o que já foi feito, na ordem inversa:
+    libera a reserva de estoque, cancela a cobrança ou estorna o pagamento, e a OS termina `CANCELADA`.
 
     ---
 
-    ## Aprovação do orçamento
+    ## Estoque
 
-    Ao solicitar aprovação, o sistema:
-    1. Altera o status para `AGUARDANDO_APROVACAO`.
-    2. Gera o orçamento em PDF e envia ao cliente por e-mail (SMTP).
-    3. Inclui no e-mail um link com token HMAC assinado, sem necessidade de login.
-
-    O cliente seleciona os serviços que deseja aprovar e confirma. A aprovação pode ser total ou parcial.
-
-    ---
-
-    ## Recursos
-
-    | Recurso | Descrição |
-    |---------|-----------|
-    | **Ordens de Serviço** | Ciclo de vida completo da OS |
-    | **Clientes** | Cadastro e consulta de clientes |
-    | **Veículos** | Cadastro de veículos vinculados a clientes |
-    | **Peças** | Cadastro de peças com controle de estoque |
-    | **Insumos** | Cadastro de insumos com controle de estoque |
-    | **Serviços** | Catálogo de serviços oferecidos pela oficina |
-    | **Estoque** | Entrada e saída de estoque por EAN (batch) |
-  version: 1.1.0
+    O saldo tem três valores: `estoque` (real), `reservado` (separado para OS aprovadas) e `disponivel` (a diferença).
+    A reserva é feita na aprovação, e a baixa no estoque real só na finalização.
+  version: 2.0.0
 
 servers:
   - url: https://api.example.com/v1
@@ -189,16 +165,16 @@ paths:
     post:
       tags:
         - Ordens de Serviço
-      summary: Criar OS
+      summary: Abrir OS
       description: |
-        Cria uma nova OS com status inicial `RECEBIDA`.
-        Calcula automaticamente o preço total com base nos serviços desejados informados.
-        Reserva estoque das peças e insumos vinculados a cada serviço.
+        Abre a OS como `RECEBIDA` e começa a saga: o Execution Service recebe o pedido de diagnóstico.
+        Os serviços não vão aqui, saem do diagnóstico (`POST /execucoes/{osId}/diagnostico`).
       operationId: post/ordensDeServico
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -208,11 +184,11 @@ paths:
                 $ref: "#/components/examples/CreateOSRequest"
       responses:
         "201":
-          description: Ordem de Serviço criada
+          description: Ordem de serviço aberta
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreateOSResponse"
+                $ref: "#/components/schemas/OSResponse"
               examples:
                 CreateOSResponse:
                   $ref: "#/components/examples/CreateOSResponse"
@@ -222,23 +198,21 @@ paths:
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
-        "405":
-          $ref: "#/components/responses/405"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
         "500":
           $ref: "#/components/responses/500"
         "503":
           $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
-        "422":
-          $ref: "#/components/responses/422"
       security:
         - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico"
+        uri: "http://${stageVariables.albHost}/ordensDeServico"
         responses:
           default:
             statusCode: "503"
@@ -251,27 +225,26 @@ paths:
         - Ordens de Serviço
       summary: Listar OS
       description: |
-        Retorna uma lista paginada de ordens de serviço.
-        Filtros opcionais: `placa`, `documentoCliente`, `status`, `complexidade`, `dataInicio`, `dataFim`.
+        Lista paginada, da mais nova para a mais antiga. Com token de cliente vêm só as próprias OS.
       operationId: get/ordensDeServico
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
         - name: placa
           in: query
-          description: Placa do veículo para filtrar
+          description: Placa do veículo
           required: false
           schema:
             type: string
         - name: documentoCliente
           in: query
-          description: Documento do cliente para filtrar
+          description: Documento do cliente
           required: false
           schema:
             type: string
         - name: status
           in: query
-          description: Status da OS para filtrar
+          description: Status da OS
           required: false
           schema:
             type: string
@@ -279,8 +252,9 @@ paths:
               - RECEBIDA
               - EM_DIAGNOSTICO
               - AGUARDANDO_APROVACAO
-              - APROVADA
               - AGUARDANDO_AQUISICAO
+              - AGUARDANDO_PAGAMENTO
+              - APROVADA
               - EM_EXECUCAO
               - FINALIZADA
               - ENTREGUE
@@ -288,7 +262,7 @@ paths:
               - DEVOLVIDO
         - name: complexidade
           in: query
-          description: Complexidade da OS para filtrar
+          description: Complexidade da OS
           required: false
           schema:
             type: string
@@ -298,14 +272,14 @@ paths:
               - ALTA
         - name: dataInicio
           in: query
-          description: Data de início do range (ex. 2026-06-19)
+          description: Início do período (ex. 2026-06-19)
           required: false
           schema:
             type: string
             format: date
         - name: dataFim
           in: query
-          description: Data de fim do range (ex. 2026-06-19)
+          description: Fim do período (ex. 2026-06-19)
           required: false
           schema:
             type: string
@@ -319,14 +293,14 @@ paths:
             default: 0
         - name: size
           in: query
-          description: Número de ordens de serviço por página
+          description: Ordens de serviço por página
           required: false
           schema:
             type: integer
             default: 20
       responses:
         "200":
-          description: Ordens de Serviço listadas
+          description: Ordens de serviço listadas
           content:
             application/json:
               schema:
@@ -340,8 +314,6 @@ paths:
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -352,7 +324,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/ordensDeServico"
+        uri: "http://${stageVariables.albHost}/ordensDeServico"
         responses:
           default:
             statusCode: "503"
@@ -366,7 +338,7 @@ paths:
         - Ordens de Serviço
       summary: Consultar OS
       description: |
-        Retorna os detalhes completos de uma OS, incluindo serviços, peças, insumos e histórico de status.
+        OS com o histórico de status. O orçamento e o pagamento ficam no Billing Service, em `/orcamentos/{osId}` e `/pagamentos/{osId}`.
       operationId: get/ordensDeServico/{osId}
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
@@ -380,11 +352,11 @@ paths:
           example: 1
       responses:
         "200":
-          description: Ordem de Serviço consultada
+          description: Ordem de serviço consultada
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FindOSResponse"
+                $ref: "#/components/schemas/OSResponse"
               examples:
                 FindOSResponse:
                   $ref: "#/components/examples/FindOSResponse"
@@ -396,8 +368,6 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -408,7 +378,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}"
+        uri: "http://${stageVariables.albHost}/ordensDeServico/{osId}"
         responses:
           default:
             statusCode: "503"
@@ -417,15 +387,14 @@ paths:
           integration.request.path.osId: "method.request.path.osId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-  /ordensDeServico/{osId}/diagnosticar:
-    post:
+  /ordensDeServico/{osId}/saga:
+    get:
       tags:
         - Ordens de Serviço
-      summary: Diagnosticar OS
+      summary: Acompanhar a saga
       description: |
-        Inicia o diagnóstico da OS, alterando o status de `RECEBIDA` para `EM_DIAGNOSTICO`.
-        A partir deste status é possível adicionar serviços necessários e adicionais identificados pelo mecânico.
-      operationId: post/ordensDeServico/{osId}/diagnosticar
+        Estado da saga e as mensagens trocadas com os outros serviços. Só para a equipe.
+      operationId: get/ordensDeServico/{osId}/saga
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
@@ -438,14 +407,14 @@ paths:
           example: 1
       responses:
         "200":
-          description: Ordem de Serviço diagnosticada
+          description: Saga da OS
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EvaluateOSResponse"
+                $ref: "#/components/schemas/SagaResponse"
               examples:
-                EvaluateOSResponse:
-                  $ref: "#/components/examples/EvaluateOSResponse"
+                SagaResponse:
+                  $ref: "#/components/examples/SagaResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -454,10 +423,6 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -467,8 +432,8 @@ paths:
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/diagnosticar"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/ordensDeServico/{osId}/saga"
         responses:
           default:
             statusCode: "503"
@@ -477,84 +442,15 @@ paths:
           integration.request.path.osId: "method.request.path.osId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-  /ordensDeServico/{osId}/adicionarServicos:
+  /ordensDeServico/{osId}/cancelar:
     post:
       tags:
         - Ordens de Serviço
-      summary: Adicionar serviços à OS
+      summary: Cancelar OS
       description: |
-        Adiciona serviços necessários e/ou adicionais à OS durante o diagnóstico (`EM_DIAGNOSTICO`).
-        Calcula o preço de cada serviço e reserva o estoque das peças e insumos envolvidos.
-        O preço total da OS é recalculado após cada adição.
-      operationId: post/ordensDeServico/{osId}/adicionarServicos
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-        - name: osId
-          in: path
-          description: Identificador da ordem de serviço
-          required: true
-          schema:
-            type: integer
-          example: 1
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AddServicosRequest"
-            examples:
-              AddServicosRequest:
-                $ref: "#/components/examples/AddServicosRequest"
-      responses:
-        "200":
-          description: Serviços adicionados à Ordem de Serviço
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AddServicosResponse"
-              examples:
-                AddServicosResponse:
-                  $ref: "#/components/examples/AddServicosResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/adicionarServicos"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.path.osId: "method.request.path.osId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-  /ordensDeServico/{osId}/solicitarAprovacao:
-    post:
-      tags:
-        - Ordens de Serviço
-      summary: Solicitar aprovação da OS
-      description: |
-        Envia o orçamento ao cliente por e-mail e altera o status da OS para AGUARDANDO_APROVACAO.
-        O e-mail contém um link com token HMAC para o cliente aprovar ou rejeitar serviços individualmente.
-      operationId: post/ordensDeServico/{osId}/solicitarAprovacao
+        Cancela a OS e desfaz o que já foi feito nos outros serviços: orçamento, reserva de estoque, cobrança ou pagamento (com estorno).
+        Responde `202` enquanto a saga desfaz os passos; a OS fica `CANCELADA` no fim.
+      operationId: post/ordensDeServico/{osId}/cancelar
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
@@ -567,14 +463,23 @@ paths:
           example: 1
       responses:
         "200":
-          description: Solicitação de aprovação enviada com sucesso
+          description: OS cancelada, nada a desfazer
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RequestApprovalResponse"
+                $ref: "#/components/schemas/OSResponse"
               examples:
-                RequestApprovalResponse:
-                  $ref: "#/components/examples/RequestApprovalResponse"
+                CancelOSResponse:
+                  $ref: "#/components/examples/CancelOSResponse"
+        "202":
+          description: Cancelamento em andamento
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OSResponse"
+              examples:
+                CancelandoOSResponse:
+                  $ref: "#/components/examples/CancelandoOSResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -583,8 +488,8 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
+        "409":
+          $ref: "#/components/responses/409"
         "422":
           $ref: "#/components/responses/422"
         "500":
@@ -597,7 +502,69 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/solicitarAprovacao"
+        uri: "http://${stageVariables.albHost}/ordensDeServico/{osId}/cancelar"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.osId: "method.request.path.osId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /ordensDeServico/{osId}/entregar:
+    post:
+      tags:
+        - Ordens de Serviço
+      summary: Entregar veículo
+      description: |
+        `FINALIZADA` passa para `ENTREGUE`, e o Billing Service emite a nota fiscal. `CANCELADA` passa para `DEVOLVIDO`.
+        A tag da chave é liberada nos dois casos.
+      operationId: post/ordensDeServico/{osId}/entregar
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: osId
+          in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        "200":
+          description: Veículo entregue ou devolvido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OSResponse"
+              examples:
+                EntregarOSEntregueResponse:
+                  $ref: "#/components/examples/EntregarOSEntregueResponse"
+                EntregarOSDevolvidoResponse:
+                  $ref: "#/components/examples/EntregarOSDevolvidoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/ordensDeServico/{osId}/entregar"
         responses:
           default:
             statusCode: "503"
@@ -609,21 +576,15 @@ paths:
   /ordensDeServico/{osId}/aprovar:
     post:
       tags:
-        - Ordens de Serviço
-      summary: Aprovar OS
+        - Orçamento e pagamento
+      summary: Aprovar orçamento
       description: |
-        Aprova a ordem de serviço.
-        Se o corpo da requisição contiver uma lista de IDs em `servicosAprovados`, apenas esses serviços serão aprovados (aprovação parcial).
-        Se o corpo for omitido ou a lista estiver vazia, todos os serviços serão aprovados.
-
-        O status resultante depende do estoque das peças e insumos dos serviços aprovados:
-        - Se todos os itens necessários estiverem reservados, o status muda para `APROVADA`.
-        - Se algum item não pôde ser reservado por falta de estoque, o status muda para `AGUARDANDO_AQUISICAO` e um e-mail é
-          enviado ao almoxarifado (`almoxarifado@teplocar.com.br`) listando os itens e quantidades a adquirir, com um link
-          para confirmar a aquisição. Ao confirmar, o estoque é reposto, os itens são reservados e a OS avança para `APROVADA`.
+        Aprova os serviços de `servicosAprovados`. Sem corpo, ou com a lista vazia, aprova todos.
+        Depois a saga reserva as peças e cria a cobrança. Atendido pelo Billing Service.
       operationId: post/ordensDeServico/{osId}/aprovar
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
         - name: osId
           in: path
           description: Identificador da ordem de serviço
@@ -642,18 +603,14 @@ paths:
                 $ref: "#/components/examples/ApproveOSRequest"
       responses:
         "200":
-          description: Ordem de Serviço aprovada
+          description: Orçamento aprovado
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ApproveOSResponse"
+                $ref: "#/components/schemas/OrcamentoResponse"
               examples:
-                ApproveOSResponse:
-                  $ref: "#/components/examples/ApproveOSResponse"
-                ApproveOSParcialResponse:
-                  $ref: "#/components/examples/ApproveOSParcialResponse"
-                ApproveOSAguardandoAquisicaoResponse:
-                  $ref: "#/components/examples/ApproveOSAguardandoAquisicaoResponse"
+                OrcamentoAprovadoResponse:
+                  $ref: "#/components/examples/OrcamentoAprovadoResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -662,8 +619,8 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
+        "409":
+          $ref: "#/components/responses/409"
         "422":
           $ref: "#/components/responses/422"
         "500":
@@ -676,7 +633,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/aprovar"
+        uri: "http://${stageVariables.albHost}/ordensDeServico/{osId}/aprovar"
         responses:
           default:
             statusCode: "503"
@@ -685,16 +642,82 @@ paths:
           integration.request.path.osId: "method.request.path.osId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-
-  /ordensDeServico/{osId}/executar:
+  /ordensDeServico/{osId}/recusar:
     post:
       tags:
-        - Ordens de Serviço
-      summary: Iniciar execução da OS
+        - Orçamento e pagamento
+      summary: Recusar orçamento
       description: |
-        Inicia a execução da OS, alterando o status de `APROVADA` para `EM_EXECUCAO`.
-        A partir deste ponto apenas os serviços aprovados serão executados.
-      operationId: post/ordensDeServico/{osId}/executar
+        Recusa o orçamento inteiro, e a saga cancela a OS. Atendido pelo Billing Service.
+      operationId: post/ordensDeServico/{osId}/recusar
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: osId
+          in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecusarOrcamentoRequest"
+            examples:
+              RecusarOrcamentoRequest:
+                $ref: "#/components/examples/RecusarOrcamentoRequest"
+      responses:
+        "200":
+          description: Orçamento recusado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrcamentoResponse"
+              examples:
+                OrcamentoRecusadoResponse:
+                  $ref: "#/components/examples/OrcamentoRecusadoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/ordensDeServico/{osId}/recusar"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.osId: "method.request.path.osId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /orcamentos/{osId}:
+    get:
+      tags:
+        - Orçamento e pagamento
+      summary: Consultar orçamento
+      description: |
+        Orçamento da OS, com serviços, peças e insumos. O cliente só vê o das próprias OS.
+      operationId: get/orcamentos/{osId}
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
@@ -707,14 +730,14 @@ paths:
           example: 1
       responses:
         "200":
-          description: Execução da Ordem de Serviço iniciada
+          description: Orçamento consultado
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ExecuteOSResponse"
+                $ref: "#/components/schemas/OrcamentoResponse"
               examples:
-                ExecuteOSResponse:
-                  $ref: "#/components/examples/ExecuteOSResponse"
+                OrcamentoResponse:
+                  $ref: "#/components/examples/OrcamentoResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -723,10 +746,6 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -736,8 +755,8 @@ paths:
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/executar"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/orcamentos/{osId}"
         responses:
           default:
             statusCode: "503"
@@ -746,16 +765,14 @@ paths:
           integration.request.path.osId: "method.request.path.osId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-  /ordensDeServico/{osId}/finalizar:
-    post:
+  /pagamentos/{osId}:
+    get:
       tags:
-        - Ordens de Serviço
-      summary: Finalizar OS
+        - Orçamento e pagamento
+      summary: Consultar pagamento
       description: |
-        Finaliza a OS, alterando o status de `EM_EXECUCAO` para `FINALIZADA`.
-        Para cada serviço aprovado: consome o estoque real (`estoque`) e libera a reserva (`estoqueReservado`) das peças e insumos.
-        Após finalizar, a OS aguarda entrega física do veículo.
-      operationId: post/ordensDeServico/{osId}/finalizar
+        Cobrança da OS no Mercado Pago, com o link e os estornos. O cliente só vê a das próprias OS.
+      operationId: get/pagamentos/{osId}
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
@@ -768,14 +785,14 @@ paths:
           example: 1
       responses:
         "200":
-          description: Ordem de Serviço finalizada
+          description: Pagamento consultado
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FinalizeOSResponse"
+                $ref: "#/components/schemas/PagamentoResponse"
               examples:
-                FinalizeOSResponse:
-                  $ref: "#/components/examples/FinalizeOSResponse"
+                PagamentoResponse:
+                  $ref: "#/components/examples/PagamentoResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -784,10 +801,6 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -797,8 +810,8 @@ paths:
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/finalizar"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/pagamentos/{osId}"
         responses:
           default:
             statusCode: "503"
@@ -807,22 +820,16 @@ paths:
           integration.request.path.osId: "method.request.path.osId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-  /ordensDeServico/{osId}/cancelar:
-    post:
+  /aprovacao/{osId}:
+    get:
       tags:
-        - Ordens de Serviço
-      summary: Cancelar OS
+        - Orçamento e pagamento
+      summary: Página de aprovação do orçamento
       description: |
-        Cancela a OS, alterando o status para `CANCELADA`.
-        Libera o estoque reservado de acordo com o status atual:
-        - **Antes de `APROVADA`** (RECEBIDA, EM_DIAGNOSTICO, AGUARDANDO_APROVACAO): libera a reserva de **todos** os serviços.
-        - **A partir de `APROVADA`** (APROVADA, EM_EXECUCAO): libera apenas a reserva dos serviços **aprovados**.
-
-        Para devolver o veículo fisicamente após o cancelamento, utilize o endpoint `/entregar`.
-      operationId: post/ordensDeServico/{osId}/cancelar
+        Página aberta pelo link do e-mail do orçamento. Pública, vale o token do link.
+      operationId: get/aprovacao/{osId}
+      security: []
       parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
         - name: osId
           in: path
           description: Identificador da ordem de serviço
@@ -830,60 +837,59 @@ paths:
           schema:
             type: integer
           example: 1
+        - name: token
+          in: query
+          description: Token assinado (HMAC) do link do e-mail
+          required: true
+          schema:
+            type: string
       responses:
         "200":
-          description: Ordem de Serviço cancelada
+          description: Página com os serviços para aprovar
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/CancelOSResponse"
-              examples:
-                CancelOSResponse:
-                  $ref: "#/components/examples/CancelOSResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
+                type: string
         "403":
-          $ref: "#/components/responses/403"
+          description: Link inválido ou expirado
+          content:
+            text/html:
+              schema:
+                type: string
         "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
-        "500":
-          $ref: "#/components/responses/500"
+          description: OS não encontrada
+          content:
+            text/html:
+              schema:
+                type: string
+        "409":
+          description: Já decidida, ou fora da hora
+          content:
+            text/html:
+              schema:
+                type: string
         "503":
           $ref: "#/components/responses/503"
-      security:
-        - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/cancelar"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/aprovacao/{osId}"
         responses:
           default:
             statusCode: "503"
         passthroughBehavior: "when_no_match"
         requestParameters:
           integration.request.path.osId: "method.request.path.osId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-  /ordensDeServico/{osId}/entregar:
     post:
       tags:
-        - Ordens de Serviço
-      summary: Entregar OS
+        - Orçamento e pagamento
+      summary: Decidir pela página de aprovação
       description: |
-        Dois comportamentos dependendo do status atual da OS:
-        - **FINALIZADA** → altera para ENTREGUE, limpa a tagChave e envia nota fiscal por e-mail ao cliente.
-        - **CANCELADA** → altera para DEVOLVIDO e limpa a tagChave. Nenhum e-mail é enviado.
-      operationId: post/ordensDeServico/{osId}/entregar
+        Recebe o formulário da página. Pública, vale o token do link.
+      operationId: post/aprovacao/{osId}
+      security: []
       parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
         - name: osId
           in: path
           description: Identificador da ordem de serviço
@@ -891,49 +897,135 @@ paths:
           schema:
             type: integer
           example: 1
+        - name: token
+          in: query
+          description: Token assinado (HMAC) do link do e-mail
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                decisao:
+                  type: string
+                  description: Decisão do cliente
+                  enum:
+                    - aprovar
+                    - recusar
+                servicosAprovados:
+                  type: array
+                  description: Ids dos serviços marcados na página
+                  items:
+                    type: integer
+                    format: int64
       responses:
         "200":
-          description: Veículo entregue ou devolvido com sucesso
+          description: Decisão registrada
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/EntregarOSResponse"
-              examples:
-                EntregarOSEntregueResponse:
-                  $ref: "#/components/examples/EntregarOSEntregueResponse"
-                EntregarOSDevolvidoResponse:
-                  $ref: "#/components/examples/EntregarOSDevolvidoResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
+                type: string
         "403":
-          $ref: "#/components/responses/403"
+          description: Link inválido ou expirado
+          content:
+            text/html:
+              schema:
+                type: string
         "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
+          description: OS não encontrada
+          content:
+            text/html:
+              schema:
+                type: string
+        "409":
+          description: Já decidida, ou fora da hora
+          content:
+            text/html:
+              schema:
+                type: string
         "422":
-          $ref: "#/components/responses/422"
-        "500":
-          $ref: "#/components/responses/500"
+          description: Nenhum serviço marcado
+          content:
+            text/html:
+              schema:
+                type: string
         "503":
           $ref: "#/components/responses/503"
-      security:
-        - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/ordensDeServico/{osId}/entregar"
+        uri: "http://${stageVariables.albHost}/aprovacao/{osId}"
         responses:
           default:
             statusCode: "503"
         passthroughBehavior: "when_no_match"
         requestParameters:
           integration.request.path.osId: "method.request.path.osId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
+  /webhooks/mercadopago:
+    post:
+      tags:
+        - Orçamento e pagamento
+      summary: Webhook do Mercado Pago
+      description: |
+        Notificação de pagamento. Pública, validada pela assinatura do header `x-signature`.
+        Erro técnico devolve `500` para o Mercado Pago reenviar.
+      operationId: post/webhooks/mercadopago
+      security: []
+      parameters:
+        - name: x-signature
+          in: header
+          description: Assinatura do Mercado Pago
+          required: false
+          schema:
+            type: string
+        - name: x-request-id
+          in: header
+          description: Identificador da notificação, faz parte da assinatura
+          required: false
+          schema:
+            type: string
+        - name: data.id
+          in: query
+          description: Identificador do pagamento
+          required: false
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: Tipo da notificação
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Notificação do Mercado Pago; o Billing usa type, action e data.id
+      responses:
+        "200":
+          description: Notificação recebida
+        "401":
+          description: Assinatura inválida
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/webhooks/mercadopago"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
   /clientes:
     post:
       tags:
@@ -983,7 +1075,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/clientes"
+        uri: "http://${stageVariables.albHost}/clientes"
         responses:
           default:
             statusCode: "503"
@@ -1045,7 +1137,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/clientes"
+        uri: "http://${stageVariables.albHost}/clientes"
         responses:
           default:
             statusCode: "503"
@@ -1111,7 +1203,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "PUT"
-        uri: "http://${stageVariables.appHost}/clientes/{clienteId}"
+        uri: "http://${stageVariables.albHost}/clientes/{clienteId}"
         responses:
           default:
             statusCode: "503"
@@ -1167,7 +1259,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/clientes/{clienteId}"
+        uri: "http://${stageVariables.albHost}/clientes/{clienteId}"
         responses:
           default:
             statusCode: "503"
@@ -1218,7 +1310,63 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "DELETE"
-        uri: "http://${stageVariables.appHost}/clientes/{clienteId}"
+        uri: "http://${stageVariables.albHost}/clientes/{clienteId}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.clienteId: "method.request.path.clienteId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /clientes/{clienteId}/veiculos:
+    get:
+      tags:
+        - Clientes
+      summary: Listar veículos do cliente
+      description: Veículos de um cliente pelo id. Só para a equipe.
+      operationId: get/clientes/{clienteId}/veiculos
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: clienteId
+          in: path
+          description: Identificador do cliente
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        "200":
+          description: Veículos do cliente
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListVeiculosClienteResponse"
+              examples:
+                ListVeiculosClienteResponse:
+                  $ref: "#/components/examples/ListVeiculosClienteResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "405":
+          $ref: "#/components/responses/405"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/clientes/{clienteId}/veiculos"
         responses:
           default:
             statusCode: "503"
@@ -1275,7 +1423,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/clientes/documento/{documento}"
+        uri: "http://${stageVariables.albHost}/clientes/documento/{documento}"
         responses:
           default:
             statusCode: "503"
@@ -1284,7 +1432,6 @@ paths:
           integration.request.path.documento: "method.request.path.documento"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-
   /clientes/documento/{documento}/veiculos:
     get:
       tags:
@@ -1335,7 +1482,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/clientes/documento/{documento}/veiculos"
+        uri: "http://${stageVariables.albHost}/clientes/documento/{documento}/veiculos"
         responses:
           default:
             statusCode: "503"
@@ -1344,7 +1491,6 @@ paths:
           integration.request.path.documento: "method.request.path.documento"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-
   /veiculos:
     post:
       tags:
@@ -1394,7 +1540,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/veiculos"
+        uri: "http://${stageVariables.albHost}/veiculos"
         responses:
           default:
             statusCode: "503"
@@ -1408,7 +1554,7 @@ paths:
       summary: Listar Veículos
       description: |
         Retorna a lista de veículos cadastrados, com filtro opcional por cliente.
-      operationId: get/clientes
+      operationId: get/veiculos
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
@@ -1454,7 +1600,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/veiculos"
+        uri: "http://${stageVariables.albHost}/veiculos"
         responses:
           default:
             statusCode: "503"
@@ -1520,7 +1666,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "PUT"
-        uri: "http://${stageVariables.appHost}/veiculos/{veiculoId}"
+        uri: "http://${stageVariables.albHost}/veiculos/{veiculoId}"
         responses:
           default:
             statusCode: "503"
@@ -1576,7 +1722,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/veiculos/{veiculoId}"
+        uri: "http://${stageVariables.albHost}/veiculos/{veiculoId}"
         responses:
           default:
             statusCode: "503"
@@ -1627,7 +1773,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "DELETE"
-        uri: "http://${stageVariables.appHost}/veiculos/{veiculoId}"
+        uri: "http://${stageVariables.albHost}/veiculos/{veiculoId}"
         responses:
           default:
             statusCode: "503"
@@ -1643,7 +1789,7 @@ paths:
       summary: Consultar Veículo por placa
       description: |
         Retorna os dados de um veículo pela placa.
-      operationId: get /veiculos/placa/{placa}
+      operationId: get/veiculos/placa/{placa}
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
@@ -1684,7 +1830,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/veiculos/placa/{placa}"
+        uri: "http://${stageVariables.albHost}/veiculos/placa/{placa}"
         responses:
           default:
             statusCode: "503"
@@ -1693,168 +1839,31 @@ paths:
           integration.request.path.placa: "method.request.path.placa"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-
-  /produtos/pecas:
-    post:
-      tags:
-        - Peças
-      summary: Criar Peça
-      description: |
-        Cadastra uma nova peça no catálogo. `sku` e `ean` devem ser únicos.
-      operationId: post/produtos/pecas
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreatePecaRequest"
-            examples:
-              CreatePecaRequest:
-                $ref: "#/components/examples/CreatePecaRequest"
-      responses:
-        "201":
-          description: Peça criada
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CreatePecaResponse"
-              examples:
-                CreateClienteResponse:
-                  $ref: "#/components/examples/CreatePecaResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/produtos/pecas"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-  /produtos/pecas/{pecaId}:
-    put:
-      tags:
-        - Peças
-      summary: Atualizar Peça
-      description: |
-        Atualiza os dados cadastrais de uma peça. `sku` e `ean` devem permanecer únicos.
-      operationId: put/produtos/pecas/{pecaId}
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-        - name: pecaId
-          in: path
-          description: Identificador da peça
-          required: true
-          schema:
-            type: integer
-          example: 1
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdatePecaRequest"
-            examples:
-              UpdatePecaRequest:
-                $ref: "#/components/examples/UpdatePecaRequest"
-      responses:
-        "200":
-          description: Peça atualizada
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/UpdateClienteResponse"
-              examples:
-                UpdateClienteResponse:
-                  $ref: "#/components/examples/UpdateClienteResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "PUT"
-        uri: "http://${stageVariables.appHost}/produtos/pecas/{pecaId}"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.path.pecaId: "method.request.path.pecaId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
+  /marcas:
     get:
       tags:
-        - Peças
-      summary: Consultar Peça
+        - Veículos
+      summary: Listar marcas
       description: |
-        Retorna os dados de uma peça incluindo estoque atual, estoque reservado e aplicações de veículo.
-      operationId: get/produtos/pecas/{pecaId}
+        Marcas de veículo cadastradas.
+      operationId: get/marcas
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
-        - name: pecaId
-          in: path
-          description: Identificador da peça
-          required: true
-          schema:
-            type: integer
-          example: 1
       responses:
         "200":
-          description: Peça consultada
+          description: Marcas listadas
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FindPecaResponse"
+                $ref: "#/components/schemas/ListMarcasResponse"
               examples:
-                FindPecaResponse:
-                  $ref: "#/components/examples/FindPecaResponse"
-        "400":
-          $ref: "#/components/responses/400"
+                ListMarcasResponse:
+                  $ref: "#/components/examples/ListMarcasResponse"
         "401":
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -1865,117 +1874,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/produtos/pecas/{pecaId}"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.path.pecaId: "method.request.path.pecaId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-    delete:
-      tags:
-        - Peças
-      summary: Deletar Peça
-      description: |
-        Remove uma peça do catálogo. Não é permitido remover peças vinculadas a ordens de serviço ativas.
-      operationId: delete/produtos/pecas/{pecaId}
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-        - name: pecaId
-          in: path
-          description: Identificador da peça
-          required: true
-          schema:
-            type: integer
-          example: 1
-      responses:
-        "204":
-          $ref: "#/components/responses/204"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-        "422":
-          $ref: "#/components/responses/422"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "DELETE"
-        uri: "http://${stageVariables.appHost}/produtos/pecas/{pecaId}"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.path.pecaId: "method.request.path.pecaId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-
-  /produtos/insumos:
-    post:
-      tags:
-        - Insumos
-      summary: Criar Insumo
-      description: |
-        Cadastra um novo insumo no catálogo. `sku` e `ean` devem ser únicos.
-      operationId: post/produtos/insumos
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateInsumoRequest"
-            examples:
-              CreateInsumoRequest:
-                $ref: "#/components/examples/CreateInsumoRequest"
-      responses:
-        "201":
-          description: Insumo criado
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CreateInsumoResponse"
-              examples:
-                CreateInsumoResponse:
-                  $ref: "#/components/examples/CreateInsumoResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/produtos/insumos"
+        uri: "http://${stageVariables.albHost}/marcas"
         responses:
           default:
             statusCode: "503"
@@ -1983,100 +1882,34 @@ paths:
         requestParameters:
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-  /produtos/insumos/{insumoId}:
-    put:
-      tags:
-        - Insumos
-      summary: Atualizar Insumo
-      description: |
-        Atualiza os dados cadastrais de um insumo. `sku` e `ean` devem permanecer únicos.
-      operationId: put/produtos/insumos/{insumoId}
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-        - name: insumoId
-          in: path
-          description: Identificador do insumo
-          required: true
-          schema:
-            type: integer
-          example: 1
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateInsumoRequest"
-            examples:
-              UpdateInsumoRequest:
-                $ref: "#/components/examples/UpdateInsumoRequest"
-      responses:
-        "200":
-          description: Insumo atualizado
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/UpdateInsumoResponse"
-              examples:
-                UpdateInsumoResponse:
-                  $ref: "#/components/examples/UpdateInsumoResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "PUT"
-        uri: "http://${stageVariables.appHost}/produtos/insumos/{insumoId}"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.path.insumoId: "method.request.path.insumoId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
+  /marcas/{marcaId}/modelos:
     get:
       tags:
-        - Insumos
-      summary: Consultar Insumo
+        - Veículos
+      summary: Listar modelos da marca
       description: |
-        Retorna os dados de um insumo incluindo estoque atual, estoque reservado e aplicações de veículo.
-      operationId: get/produtos/insumos/{insumoId}
+        Modelos da marca. O `id` é usado no cadastro do veículo e nas aplicações de peças e insumos.
+      operationId: get/marcas/{marcaId}/modelos
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
-        - name: insumoId
+        - name: marcaId
           in: path
-          description: Identificador do insumo
+          description: Identificador da marca
           required: true
           schema:
             type: integer
           example: 1
       responses:
         "200":
-          description: Insumo consultado
+          description: Modelos listados
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FindInsumoResponse"
+                $ref: "#/components/schemas/ListModelosResponse"
               examples:
-                FindInsumoResponse:
-                  $ref: "#/components/examples/FindInsumoResponse"
+                ListModelosResponse:
+                  $ref: "#/components/examples/ListModelosResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -2085,8 +1918,6 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -2097,35 +1928,107 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/produtos/insumos/{insumoId}"
+        uri: "http://${stageVariables.albHost}/marcas/{marcaId}/modelos"
         responses:
           default:
             statusCode: "503"
         passthroughBehavior: "when_no_match"
         requestParameters:
-          integration.request.path.insumoId: "method.request.path.insumoId"
+          integration.request.path.marcaId: "method.request.path.marcaId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-    delete:
+  /execucoes:
+    get:
       tags:
-        - Insumos
-      summary: Deletar Insumo
+        - Diagnóstico e execução
+      summary: Listar execuções
       description: |
-        Remove um insumo do catálogo. Não é permitido remover insumos vinculados a ordens de serviço ativas.
-      operationId: delete/produtos/insumos/{insumoId}
+        Sem filtro mostra a fila de trabalho (`NA_FILA` e `EM_EXECUCAO`), na ordem de chegada.
+      operationId: get/execucoes
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
-        - name: insumoId
+        - name: status
+          in: query
+          description: Status para filtrar, aceita mais de um
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              enum:
+                - EM_DIAGNOSTICO
+                - DIAGNOSTICADA
+                - AGUARDANDO_AQUISICAO
+                - AQUISICAO_RECUSADA
+                - RESERVADA
+                - NA_FILA
+                - EM_EXECUCAO
+                - FINALIZADA
+                - CANCELADA
+                - ENCERRADA
+      responses:
+        "200":
+          description: Execuções listadas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListExecucoesResponse"
+              examples:
+                ListExecucoesResponse:
+                  $ref: "#/components/examples/ListExecucoesResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/execucoes"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /execucoes/{osId}:
+    get:
+      tags:
+        - Diagnóstico e execução
+      summary: Consultar execução
+      description: |
+        Diagnóstico e execução da OS.
+      operationId: get/execucoes/{osId}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: osId
           in: path
-          description: Identificador do insumo
+          description: Identificador da ordem de serviço
           required: true
           schema:
             type: integer
           example: 1
       responses:
-        "204":
-          $ref: "#/components/responses/204"
+        "200":
+          description: Execução consultada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecucaoResponse"
+              examples:
+                ExecucaoResponse:
+                  $ref: "#/components/examples/ExecucaoResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -2134,261 +2037,392 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
           $ref: "#/components/responses/503"
-        "422":
-          $ref: "#/components/responses/422"
       security:
         - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
-        httpMethod: "DELETE"
-        uri: "http://${stageVariables.appHost}/produtos/insumos/{insumoId}"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/execucoes/{osId}"
         responses:
           default:
             statusCode: "503"
         passthroughBehavior: "when_no_match"
         requestParameters:
-          integration.request.path.insumoId: "method.request.path.insumoId"
+          integration.request.path.osId: "method.request.path.osId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-
-  /produtos/ean/{ean}:
-    get:
+  /execucoes/{osId}/diagnostico:
+    post:
       tags:
-        - Produtos
-      summary: Consultar produto por EAN
+        - Diagnóstico e execução
+      summary: Registrar diagnóstico
       description: |
-        Retorna os dados de um produto pelo código EAN. Funciona para peças e insumos.
-      operationId: get/produtos/ean/{ean}
+        Informa os serviços que o veículo precisa. As peças saem do modelo e ano do veículo, e o Billing Service gera o orçamento.
+      operationId: post/execucoes/{osId}/diagnostico
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
-        - name: ean
+        - $ref: "#/components/parameters/authorization"
+        - name: osId
           in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiagnosticoRequest"
+            examples:
+              DiagnosticoRequest:
+                $ref: "#/components/examples/DiagnosticoRequest"
+      responses:
+        "200":
+          description: Diagnóstico registrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecucaoResponse"
+              examples:
+                ExecucaoResponse:
+                  $ref: "#/components/examples/ExecucaoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/execucoes/{osId}/diagnostico"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.osId: "method.request.path.osId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /execucoes/{osId}/iniciar:
+    post:
+      tags:
+        - Diagnóstico e execução
+      summary: Iniciar execução
+      description: |
+        Tira a OS da fila, depois do pagamento confirmado.
+      operationId: post/execucoes/{osId}/iniciar
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: osId
+          in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        "200":
+          description: Execução iniciada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecucaoResponse"
+              examples:
+                ExecucaoResponse:
+                  $ref: "#/components/examples/ExecucaoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/execucoes/{osId}/iniciar"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.osId: "method.request.path.osId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /execucoes/{osId}/finalizar:
+    post:
+      tags:
+        - Diagnóstico e execução
+      summary: Finalizar execução
+      description: |
+        Finaliza os serviços e baixa do estoque os itens reservados.
+      operationId: post/execucoes/{osId}/finalizar
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: osId
+          in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        "200":
+          description: Execução finalizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecucaoResponse"
+              examples:
+                ExecucaoResponse:
+                  $ref: "#/components/examples/ExecucaoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/execucoes/{osId}/finalizar"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.osId: "method.request.path.osId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /aquisicao/{osId}:
+    get:
+      tags:
+        - Diagnóstico e execução
+      summary: Página de aquisição de peças
+      description: |
+        Página aberta pelo link do e-mail de compras. Pública, vale o token do link.
+      operationId: get/aquisicao/{osId}
+      security: []
+      parameters:
+        - name: osId
+          in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+        - name: token
+          in: query
+          description: Token assinado (HMAC) do link do e-mail
           required: true
           schema:
             type: string
-          description: Código EAN do produto
       responses:
         "200":
-          description: Produto encontrado
+          description: Página com os itens em falta
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/FindProdutoByEanResponse"
-              examples:
-                FindProdutoByEanResponse:
-                  $ref: "#/components/examples/FindProdutoByEanResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
+                type: string
         "403":
-          $ref: "#/components/responses/403"
+          description: Link inválido ou expirado
+          content:
+            text/html:
+              schema:
+                type: string
         "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
+          description: OS não encontrada
+          content:
+            text/html:
+              schema:
+                type: string
+        "409":
+          description: Já decidida, ou fora da hora
+          content:
+            text/html:
+              schema:
+                type: string
         "503":
           $ref: "#/components/responses/503"
-      security:
-        - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/produtos/ean/{ean}"
+        uri: "http://${stageVariables.albHost}/aquisicao/{osId}"
         responses:
           default:
             statusCode: "503"
         passthroughBehavior: "when_no_match"
         requestParameters:
-          integration.request.path.ean: "method.request.path.ean"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-
-  /produtos/estoque/entrada:
+          integration.request.path.osId: "method.request.path.osId"
     post:
       tags:
-        - Produtos
-      summary: Entrada de estoque
+        - Diagnóstico e execução
+      summary: Decidir a aquisição
       description: |
-        Registra entrada de estoque para um ou mais produtos identificados por EAN.
-        A operação é transacional: se qualquer EAN não for encontrado, nenhuma alteração é persistida.
-      operationId: post/produtos/estoque/entrada
+        Confirmar dá entrada nos itens e reserva para a OS. Recusar cancela a OS. Pública, vale o token do link.
+      operationId: post/aquisicao/{osId}
+      security: []
       parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/EstoqueMovimentacaoRequest"
-            examples:
-              EstoqueMovimentacaoRequest:
-                $ref: "#/components/examples/EstoqueMovimentacaoRequest"
+        - name: osId
+          in: path
+          description: Identificador da ordem de serviço
+          required: true
+          schema:
+            type: integer
+          example: 1
+        - name: token
+          in: query
+          description: Token assinado (HMAC) do link do e-mail
+          required: true
+          schema:
+            type: string
+        - name: decisao
+          in: query
+          description: Decisão do almoxarifado
+          required: false
+          schema:
+            type: string
+            enum:
+              - confirmar
+              - recusar
       responses:
         "200":
-          description: Estoque atualizado com sucesso
+          description: Decisão registrada
           content:
-            application/json:
+            text/html:
               schema:
-                $ref: "#/components/schemas/EstoqueMovimentacaoResponse"
-              examples:
-                EstoqueEntradaResponse:
-                  $ref: "#/components/examples/EstoqueEntradaResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
+                type: string
         "403":
-          $ref: "#/components/responses/403"
+          description: Link inválido ou expirado
+          content:
+            text/html:
+              schema:
+                type: string
         "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
-        "500":
-          $ref: "#/components/responses/500"
+          description: OS não encontrada
+          content:
+            text/html:
+              schema:
+                type: string
+        "409":
+          description: Já decidida, ou fora da hora
+          content:
+            text/html:
+              schema:
+                type: string
         "503":
           $ref: "#/components/responses/503"
-      security:
-        - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/produtos/estoque/entrada"
+        uri: "http://${stageVariables.albHost}/aquisicao/{osId}"
         responses:
           default:
             statusCode: "503"
         passthroughBehavior: "when_no_match"
         requestParameters:
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-
-  /produtos/estoque/saida:
-    post:
-      tags:
-        - Produtos
-      summary: Saída de estoque
-      description: |
-        Registra saída de estoque para um ou mais produtos identificados por EAN.
-        Retorna 422 se o estoque disponível for insuficiente para qualquer item da lista.
-        A operação é transacional: se qualquer item falhar, nenhuma alteração é persistida.
-      operationId: post/produtos/estoque/saida
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/EstoqueMovimentacaoRequest"
-            examples:
-              EstoqueMovimentacaoRequest:
-                $ref: "#/components/examples/EstoqueMovimentacaoRequest"
-      responses:
-        "200":
-          description: Estoque atualizado com sucesso
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EstoqueMovimentacaoResponse"
-              examples:
-                EstoqueSaidaResponse:
-                  $ref: "#/components/examples/EstoqueSaidaResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "422":
-          $ref: "#/components/responses/422"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/produtos/estoque/saida"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
-
+          integration.request.path.osId: "method.request.path.osId"
   /servicos:
     post:
       tags:
         - Serviços
-      summary: Criar Serviço
+      summary: Cadastrar serviço
       description: |
-        Cadastra um novo serviço no catálogo, com suas horas técnicas e peças/insumos necessários por tipo de veículo.
+        Cadastra um serviço no catálogo.
       operationId: post/servicos
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
       requestBody:
+        required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CreateServicoRequest"
+              $ref: "#/components/schemas/ServicoRequest"
             examples:
-              CreateServicoRequest:
-                $ref: "#/components/examples/CreateServicoRequest"
+              ServicoRequest:
+                $ref: "#/components/examples/ServicoRequest"
       responses:
         "201":
-          description: Serviço criado
+          description: Serviço cadastrado
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CreateServicoResponse"
+                $ref: "#/components/schemas/ServicoResponse"
               examples:
-                CreateServicoResponse:
-                  $ref: "#/components/examples/CreateServicoResponse"
+                ServicoResponse:
+                  $ref: "#/components/examples/ServicoResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
-        "405":
-          $ref: "#/components/responses/405"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
         "500":
           $ref: "#/components/responses/500"
         "503":
           $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
       security:
         - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "POST"
-        uri: "http://${stageVariables.appHost}/servicos"
+        uri: "http://${stageVariables.albHost}/servicos"
         responses:
           default:
             statusCode: "503"
@@ -2399,27 +2433,13 @@ paths:
     get:
       tags:
         - Serviços
-      summary: Listar Serviços
+      summary: Listar serviços
       description: |
-        Retorna a lista completa de serviços cadastrados no catálogo.
+        Catálogo completo, sem paginação.
       operationId: get/servicos
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
-        - name: page
-          in: query
-          description: Número da página
-          required: false
-          schema:
-            type: integer
-            default: 0
-        - name: size
-          in: query
-          description: Número de serviços por página
-          required: false
-          schema:
-            type: integer
-            default: 20
       responses:
         "200":
           description: Serviços listados
@@ -2430,14 +2450,10 @@ paths:
               examples:
                 ListServicosResponse:
                   $ref: "#/components/examples/ListServicosResponse"
-        "400":
-          $ref: "#/components/responses/400"
         "401":
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -2448,7 +2464,7 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/servicos"
+        uri: "http://${stageVariables.albHost}/servicos"
         responses:
           default:
             statusCode: "503"
@@ -2457,78 +2473,12 @@ paths:
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
   /servicos/{servicoId}:
-    put:
-      tags:
-        - Serviços
-      summary: Atualizar Serviço
-      description: |
-        Atualiza os dados de um serviço, incluindo horas técnicas e peças/insumos por tipo de veículo.
-      operationId: put/servicos/{servicoId}
-      parameters:
-        - $ref: "#/components/parameters/x_correlationid"
-        - $ref: "#/components/parameters/authorization"
-        - name: servicoId
-          in: path
-          description: Identificador do serviço
-          required: true
-          schema:
-            type: integer
-          example: 1
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateServicoRequest"
-            examples:
-              UpdateServicoRequest:
-                $ref: "#/components/examples/UpdateServicoRequest"
-      responses:
-        "200":
-          description: Serviço atualizado
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/UpdateServicoResponse"
-              examples:
-                UpdateServicoResponse:
-                  $ref: "#/components/examples/UpdateServicoResponse"
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-        "409":
-          $ref: "#/components/responses/409"
-      security:
-        - LambdaAuthorizer: []
-      x-amazon-apigateway-integration:
-        timeoutInMillis: 14000
-        type: "http_proxy"
-        httpMethod: "PUT"
-        uri: "http://${stageVariables.appHost}/servicos/{servicoId}"
-        responses:
-          default:
-            statusCode: "503"
-        passthroughBehavior: "when_no_match"
-        requestParameters:
-          integration.request.path.servicoId: "method.request.path.servicoId"
-          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
-      x-amazon-apigateway-request-validator: params-only
     get:
       tags:
         - Serviços
-      summary: Consultar Serviço
+      summary: Consultar serviço
       description: |
-        Retorna os dados de um serviço incluindo as peças e insumos necessários por tipo de veículo.
+        Serviço do catálogo.
       operationId: get/servicos/{servicoId}
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
@@ -2539,17 +2489,17 @@ paths:
           required: true
           schema:
             type: integer
-          example: 1
+          example: 2
       responses:
         "200":
           description: Serviço consultado
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FindServicoResponse"
+                $ref: "#/components/schemas/ServicoResponse"
               examples:
-                FindServicoResponse:
-                  $ref: "#/components/examples/FindServicoResponse"
+                ServicoResponse:
+                  $ref: "#/components/examples/ServicoResponse"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -2558,8 +2508,6 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -2570,7 +2518,74 @@ paths:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/servicos/{servicoId}"
+        uri: "http://${stageVariables.albHost}/servicos/{servicoId}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.servicoId: "method.request.path.servicoId"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    put:
+      tags:
+        - Serviços
+      summary: Atualizar serviço
+      description: |
+        Troca todos os dados do serviço.
+      operationId: put/servicos/{servicoId}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: servicoId
+          in: path
+          description: Identificador do serviço
+          required: true
+          schema:
+            type: integer
+          example: 2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServicoRequest"
+            examples:
+              ServicoRequest:
+                $ref: "#/components/examples/ServicoRequest"
+      responses:
+        "200":
+          description: Serviço atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServicoResponse"
+              examples:
+                ServicoResponse:
+                  $ref: "#/components/examples/ServicoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "PUT"
+        uri: "http://${stageVariables.albHost}/servicos/{servicoId}"
         responses:
           default:
             statusCode: "503"
@@ -2582,9 +2597,9 @@ paths:
     delete:
       tags:
         - Serviços
-      summary: Deletar Serviço
+      summary: Remover serviço
       description: |
-        Remove um serviço do catálogo.
+        Remove o serviço do catálogo.
       operationId: delete/servicos/{servicoId}
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
@@ -2595,7 +2610,7 @@ paths:
           required: true
           schema:
             type: integer
-          example: 1
+          example: 2
       responses:
         "204":
           $ref: "#/components/responses/204"
@@ -2607,21 +2622,17 @@ paths:
           $ref: "#/components/responses/403"
         "404":
           $ref: "#/components/responses/404"
-        "405":
-          $ref: "#/components/responses/405"
         "500":
           $ref: "#/components/responses/500"
         "503":
           $ref: "#/components/responses/503"
-        "422":
-          $ref: "#/components/responses/422"
       security:
         - LambdaAuthorizer: []
       x-amazon-apigateway-integration:
         timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "DELETE"
-        uri: "http://${stageVariables.appHost}/servicos/{servicoId}"
+        uri: "http://${stageVariables.albHost}/servicos/{servicoId}"
         responses:
           default:
             statusCode: "503"
@@ -2630,26 +2641,1169 @@ paths:
           integration.request.path.servicoId: "method.request.path.servicoId"
           integration.request.header.x-correlationid: "method.request.header.x-correlationid"
       x-amazon-apigateway-request-validator: params-only
-
+  /pecas:
+    post:
+      tags:
+        - Peças
+      summary: Cadastrar peça
+      description: |
+        Cadastra uma peça com o estoque inicial. Depois o estoque só muda em `/estoque`.
+      operationId: post/pecas
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePecaRequest"
+            examples:
+              CreatePecaRequest:
+                $ref: "#/components/examples/CreatePecaRequest"
+      responses:
+        "201":
+          description: Peça cadastrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+              examples:
+                PecaResponse:
+                  $ref: "#/components/examples/PecaResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/pecas"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    get:
+      tags:
+        - Peças
+      summary: Listar peças
+      description: |
+        Lista sem as aplicações, que vêm na consulta por SKU.
+      operationId: get/pecas
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: tipoPeca
+          in: query
+          description: Tipo para filtrar
+          required: false
+          schema:
+            $ref: "#/components/schemas/TipoPeca"
+      responses:
+        "200":
+          description: Itens listados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPecasResponse"
+              examples:
+                ListPecasResponse:
+                  $ref: "#/components/examples/ListPecasResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/pecas"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /pecas/{sku}:
+    get:
+      tags:
+        - Peças
+      summary: Consultar peça
+      description: |
+        Item com o saldo e as aplicações.
+      operationId: get/pecas/{sku}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      responses:
+        "200":
+          description: Item consultado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+              examples:
+                PecaResponse:
+                  $ref: "#/components/examples/PecaResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/pecas/{sku}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    put:
+      tags:
+        - Peças
+      summary: Atualizar peça
+      description: |
+        Troca os dados do cadastro. Estoque, tipo e aplicações não mudam aqui.
+      operationId: put/pecas/{sku}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePecaRequest"
+            examples:
+              UpdatePecaRequest:
+                $ref: "#/components/examples/UpdatePecaRequest"
+      responses:
+        "200":
+          description: Item atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+              examples:
+                PecaResponse:
+                  $ref: "#/components/examples/PecaResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "PUT"
+        uri: "http://${stageVariables.albHost}/pecas/{sku}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    delete:
+      tags:
+        - Peças
+      summary: Remover peça
+      description: |
+        Remove o item do catálogo.
+      operationId: delete/pecas/{sku}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      responses:
+        "204":
+          $ref: "#/components/responses/204"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "DELETE"
+        uri: "http://${stageVariables.albHost}/pecas/{sku}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /pecas/{sku}/aplicacoes:
+    post:
+      tags:
+        - Peças
+      summary: Adicionar aplicação da peça
+      description: |
+        Informa um modelo e período de anos em que o item serve.
+      operationId: post/pecas/{sku}/aplicacoes
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AplicacaoRequest"
+            examples:
+              AplicacaoRequest:
+                $ref: "#/components/examples/AplicacaoRequest"
+      responses:
+        "200":
+          description: Aplicação adicionada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+              examples:
+                PecaResponse:
+                  $ref: "#/components/examples/PecaResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/pecas/{sku}/aplicacoes"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /pecas/{sku}/aplicacoes/{modeloId}/{anoInicio}:
+    delete:
+      tags:
+        - Peças
+      summary: Remover aplicação da peça
+      description: |
+        Remove a aplicação do modelo que começa no ano informado.
+      operationId: delete/pecas/{sku}/aplicacoes/{modeloId}/{anoInicio}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+        - name: modeloId
+          in: path
+          description: Identificador do modelo
+          required: true
+          schema:
+            type: integer
+          example: 1
+        - name: anoInicio
+          in: path
+          description: Ano inicial da aplicação
+          required: true
+          schema:
+            type: integer
+          example: 2008
+      responses:
+        "204":
+          $ref: "#/components/responses/204"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "DELETE"
+        uri: "http://${stageVariables.albHost}/pecas/{sku}/aplicacoes/{modeloId}/{anoInicio}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.path.modeloId: "method.request.path.modeloId"
+          integration.request.path.anoInicio: "method.request.path.anoInicio"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /insumos:
+    post:
+      tags:
+        - Insumos
+      summary: Cadastrar insumo
+      description: |
+        Cadastra um insumo com o estoque inicial. Depois o estoque só muda em `/estoque`.
+      operationId: post/insumos
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInsumoRequest"
+            examples:
+              CreateInsumoRequest:
+                $ref: "#/components/examples/CreateInsumoRequest"
+      responses:
+        "201":
+          description: Insumo cadastrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InsumoResponse"
+              examples:
+                InsumoResponse:
+                  $ref: "#/components/examples/InsumoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/insumos"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    get:
+      tags:
+        - Insumos
+      summary: Listar insumos
+      description: |
+        Lista sem as aplicações, que vêm na consulta por SKU.
+      operationId: get/insumos
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: tipoInsumo
+          in: query
+          description: Tipo para filtrar
+          required: false
+          schema:
+            $ref: "#/components/schemas/TipoInsumo"
+      responses:
+        "200":
+          description: Itens listados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListInsumosResponse"
+              examples:
+                ListInsumosResponse:
+                  $ref: "#/components/examples/ListInsumosResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/insumos"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /insumos/{sku}:
+    get:
+      tags:
+        - Insumos
+      summary: Consultar insumo
+      description: |
+        Item com o saldo e as aplicações.
+      operationId: get/insumos/{sku}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      responses:
+        "200":
+          description: Item consultado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InsumoResponse"
+              examples:
+                InsumoResponse:
+                  $ref: "#/components/examples/InsumoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/insumos/{sku}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    put:
+      tags:
+        - Insumos
+      summary: Atualizar insumo
+      description: |
+        Troca os dados do cadastro. Estoque, tipo e aplicações não mudam aqui.
+      operationId: put/insumos/{sku}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateInsumoRequest"
+            examples:
+              UpdateInsumoRequest:
+                $ref: "#/components/examples/UpdateInsumoRequest"
+      responses:
+        "200":
+          description: Item atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InsumoResponse"
+              examples:
+                InsumoResponse:
+                  $ref: "#/components/examples/InsumoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "PUT"
+        uri: "http://${stageVariables.albHost}/insumos/{sku}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+    delete:
+      tags:
+        - Insumos
+      summary: Remover insumo
+      description: |
+        Remove o item do catálogo.
+      operationId: delete/insumos/{sku}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      responses:
+        "204":
+          $ref: "#/components/responses/204"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "DELETE"
+        uri: "http://${stageVariables.albHost}/insumos/{sku}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /insumos/{sku}/aplicacoes:
+    post:
+      tags:
+        - Insumos
+      summary: Adicionar aplicação do insumo
+      description: |
+        Informa um modelo e período de anos em que o item serve.
+      operationId: post/insumos/{sku}/aplicacoes
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AplicacaoRequest"
+            examples:
+              AplicacaoRequest:
+                $ref: "#/components/examples/AplicacaoRequest"
+      responses:
+        "200":
+          description: Aplicação adicionada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InsumoResponse"
+              examples:
+                InsumoResponse:
+                  $ref: "#/components/examples/InsumoResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/insumos/{sku}/aplicacoes"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /insumos/{sku}/aplicacoes/{modeloId}/{anoInicio}:
+    delete:
+      tags:
+        - Insumos
+      summary: Remover aplicação do insumo
+      description: |
+        Remove a aplicação do modelo que começa no ano informado.
+      operationId: delete/insumos/{sku}/aplicacoes/{modeloId}/{anoInicio}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: sku
+          in: path
+          description: SKU do item
+          required: true
+          schema:
+            type: string
+          example: PASTILHA-GOL
+        - name: modeloId
+          in: path
+          description: Identificador do modelo
+          required: true
+          schema:
+            type: integer
+          example: 1
+        - name: anoInicio
+          in: path
+          description: Ano inicial da aplicação
+          required: true
+          schema:
+            type: integer
+          example: 2008
+      responses:
+        "204":
+          $ref: "#/components/responses/204"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "DELETE"
+        uri: "http://${stageVariables.albHost}/insumos/{sku}/aplicacoes/{modeloId}/{anoInicio}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.sku: "method.request.path.sku"
+          integration.request.path.modeloId: "method.request.path.modeloId"
+          integration.request.path.anoInicio: "method.request.path.anoInicio"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /estoque:
+    get:
+      tags:
+        - Estoque
+      summary: Consultar estoque
+      description: |
+        Saldo de peças e insumos: real, reservado e disponível.
+      operationId: get/estoque
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: abaixoDoMinimo
+          in: query
+          description: Só os itens abaixo do estoque mínimo
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Saldos listados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListEstoqueResponse"
+              examples:
+                ListEstoqueResponse:
+                  $ref: "#/components/examples/ListEstoqueResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/estoque"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /estoque/ean/{ean}:
+    get:
+      tags:
+        - Estoque
+      summary: Consultar estoque por EAN
+      description: |
+        Saldo do item pelo código de barras.
+      operationId: get/estoque/ean/{ean}
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+        - name: ean
+          in: path
+          description: EAN-13 do item
+          required: true
+          schema:
+            type: string
+          example: "7891234560016"
+      responses:
+        "200":
+          description: Saldo consultado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EstoqueResponse"
+              examples:
+                EstoqueResponse:
+                  $ref: "#/components/examples/EstoqueResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/estoque/ean/{ean}"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.path.ean: "method.request.path.ean"
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /estoque/entrada:
+    post:
+      tags:
+        - Estoque
+      summary: Dar entrada no estoque
+      description: |
+        Soma a quantidade ao estoque do item.
+      operationId: post/estoque/entrada
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EstoqueMovimentacaoRequest"
+            examples:
+              EstoqueMovimentacaoRequest:
+                $ref: "#/components/examples/EstoqueMovimentacaoRequest"
+      responses:
+        "200":
+          description: Entrada registrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EstoqueResponse"
+              examples:
+                EstoqueResponse:
+                  $ref: "#/components/examples/EstoqueResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/estoque/entrada"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
+  /estoque/saida:
+    post:
+      tags:
+        - Estoque
+      summary: Dar saída no estoque
+      description: |
+        Tira a quantidade do estoque do item. O que está reservado não pode sair.
+      operationId: post/estoque/saida
+      parameters:
+        - $ref: "#/components/parameters/x_correlationid"
+        - $ref: "#/components/parameters/authorization"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EstoqueMovimentacaoRequest"
+            examples:
+              EstoqueMovimentacaoRequest:
+                $ref: "#/components/examples/EstoqueMovimentacaoRequest"
+      responses:
+        "200":
+          description: Saída registrada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EstoqueResponse"
+              examples:
+                EstoqueResponse:
+                  $ref: "#/components/examples/EstoqueResponse"
+        "400":
+          $ref: "#/components/responses/400"
+        "401":
+          $ref: "#/components/responses/401"
+        "403":
+          $ref: "#/components/responses/403"
+        "404":
+          $ref: "#/components/responses/404"
+        "409":
+          $ref: "#/components/responses/409"
+        "422":
+          $ref: "#/components/responses/422"
+        "500":
+          $ref: "#/components/responses/500"
+        "503":
+          $ref: "#/components/responses/503"
+      security:
+        - LambdaAuthorizer: []
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "POST"
+        uri: "http://${stageVariables.albHost}/estoque/saida"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+        requestParameters:
+          integration.request.header.x-correlationid: "method.request.header.x-correlationid"
+      x-amazon-apigateway-request-validator: params-only
   /health:
     get:
       tags:
         - Monitoramento
-      summary: Healthcheck da aplicação
-      description: Status da aplicação e do banco (actuator), usado pelo monitor de uptime. Público.
+      summary: Healthcheck da API
+      description: |
+        Nome e ambiente do serviço que respondeu. Pública.
       operationId: get/health
       security: []
       responses:
         "200":
-          description: Aplicação no ar
+          description: Serviço no ar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoResponse"
+              examples:
+                InfoResponse:
+                  $ref: "#/components/examples/InfoResponse"
         "503":
           $ref: "#/components/responses/503"
       x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
         type: "http_proxy"
         httpMethod: "GET"
-        uri: "http://${stageVariables.appHost}/actuator/health"
+        uri: "http://${stageVariables.albHost}/os/info"
+        responses:
+          default:
+            statusCode: "503"
         passthroughBehavior: "when_no_match"
-        timeoutInMillis: 10000
+  /os/info:
+    get:
+      tags:
+        - Monitoramento
+      summary: Healthcheck do OS Service
+      description: |
+        Nome e ambiente do serviço que respondeu. Pública.
+      operationId: get/os/info
+      security: []
+      responses:
+        "200":
+          description: Serviço no ar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoResponse"
+              examples:
+                InfoResponse:
+                  $ref: "#/components/examples/InfoResponse"
+        "503":
+          $ref: "#/components/responses/503"
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/os/info"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+  /billing/info:
+    get:
+      tags:
+        - Monitoramento
+      summary: Healthcheck do Billing Service
+      description: |
+        Nome e ambiente do serviço que respondeu. Pública.
+      operationId: get/billing/info
+      security: []
+      responses:
+        "200":
+          description: Serviço no ar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoResponse"
+              examples:
+                InfoResponse:
+                  $ref: "#/components/examples/InfoResponse"
+        "503":
+          $ref: "#/components/responses/503"
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/billing/info"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
+  /execution/info:
+    get:
+      tags:
+        - Monitoramento
+      summary: Healthcheck do Execution Service
+      description: |
+        Nome e ambiente do serviço que respondeu. Pública.
+      operationId: get/execution/info
+      security: []
+      responses:
+        "200":
+          description: Serviço no ar
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoResponse"
+              examples:
+                InfoResponse:
+                  $ref: "#/components/examples/InfoResponse"
+        "503":
+          $ref: "#/components/responses/503"
+      x-amazon-apigateway-integration:
+        timeoutInMillis: 14000
+        type: "http_proxy"
+        httpMethod: "GET"
+        uri: "http://${stageVariables.albHost}/execution/info"
+        responses:
+          default:
+            statusCode: "503"
+        passthroughBehavior: "when_no_match"
   /mailpit:
     x-amazon-apigateway-any-method:
       summary: MailPit (inbox de e-mails do ambiente)
@@ -2707,211 +3861,201 @@ components:
       $ref: ./schemas/AuthRequest.yaml
     AuthResponse:
       $ref: ./schemas/AuthResponse.yaml
-    JwksResponse:
-      $ref: ./schemas/JwksResponse.yaml
     ClientCredentialsRequest:
       $ref: ./schemas/ClientCredentialsRequest.yaml
-    FindClienteResponse:
-      $ref: ./schemas/FindClienteResponse.yaml
+    JwksResponse:
+      $ref: ./schemas/JwksResponse.yaml
+    CreateOSRequest:
+      $ref: ./schemas/CreateOSRequest.yaml
+    OSResponse:
+      $ref: ./schemas/OSResponse.yaml
+    ListOSResponse:
+      $ref: ./schemas/ListOSResponse.yaml
+    SagaResponse:
+      $ref: ./schemas/SagaResponse.yaml
+    ApproveOSRequest:
+      $ref: ./schemas/ApproveOSRequest.yaml
+    OrcamentoResponse:
+      $ref: ./schemas/OrcamentoResponse.yaml
+    RecusarOrcamentoRequest:
+      $ref: ./schemas/RecusarOrcamentoRequest.yaml
+    PagamentoResponse:
+      $ref: ./schemas/PagamentoResponse.yaml
     CreateClienteRequest:
       $ref: ./schemas/CreateClienteRequest.yaml
     CreateClienteResponse:
       $ref: ./schemas/CreateClienteResponse.yaml
+    ListClientesResponse:
+      $ref: ./schemas/ListClientesResponse.yaml
     UpdateClienteRequest:
       $ref: ./schemas/UpdateClienteRequest.yaml
     UpdateClienteResponse:
       $ref: ./schemas/UpdateClienteResponse.yaml
-    ListClientesResponse:
-      $ref: ./schemas/ListClientesResponse.yaml
-    FindVeiculoResponse:
-      $ref: ./schemas/FindVeiculoResponse.yaml
+    FindClienteResponse:
+      $ref: ./schemas/FindClienteResponse.yaml
+    ListVeiculosClienteResponse:
+      $ref: ./schemas/ListVeiculosClienteResponse.yaml
     CreateVeiculoRequest:
       $ref: ./schemas/CreateVeiculoRequest.yaml
     CreateVeiculoResponse:
       $ref: ./schemas/CreateVeiculoResponse.yaml
+    ListVeiculosResponse:
+      $ref: ./schemas/ListVeiculosResponse.yaml
     UpdateVeiculoRequest:
       $ref: ./schemas/UpdateVeiculoRequest.yaml
     UpdateVeiculoResponse:
       $ref: ./schemas/UpdateVeiculoResponse.yaml
-    ListVeiculosResponse:
-      $ref: ./schemas/ListVeiculosResponse.yaml
-    ListVeiculosClienteResponse:
-      $ref: ./schemas/ListVeiculosClienteResponse.yaml
-    FindPecaResponse:
-      $ref: ./schemas/FindPecaResponse.yaml
-    CreatePecaRequest:
-      $ref: ./schemas/CreatePecaRequest.yaml
-    CreatePecaResponse:
-      $ref: ./schemas/CreatePecaResponse.yaml
-    UpdatePecaRequest:
-      $ref: ./schemas/UpdatePecaRequest.yaml
-    UpdatePecaResponse:
-      $ref: ./schemas/UpdatePecaResponse.yaml
-    FindInsumoResponse:
-      $ref: ./schemas/FindInsumoResponse.yaml
-    CreateInsumoRequest:
-      $ref: ./schemas/CreateInsumoRequest.yaml
-    CreateInsumoResponse:
-      $ref: ./schemas/CreateInsumoResponse.yaml
-    UpdateInsumoRequest:
-      $ref: ./schemas/UpdateInsumoRequest.yaml
-    UpdateInsumoResponse:
-      $ref: ./schemas/UpdateInsumoResponse.yaml
-    EstoqueMovimentacaoRequest:
-      $ref: ./schemas/EstoqueMovimentacaoRequest.yaml
-    FindProdutoByEanResponse:
-      $ref: ./schemas/FindProdutoByEanResponse.yaml
-    EstoqueMovimentacaoResponse:
-      $ref: ./schemas/EstoqueMovimentacaoResponse.yaml
-    CreateServicoRequest:
-      $ref: ./schemas/CreateServicoRequest.yaml
-    CreateServicoResponse:
-      $ref: ./schemas/CreateServicoResponse.yaml
-    UpdateServicoRequest:
-      $ref: ./schemas/UpdateServicoRequest.yaml
-    UpdateServicoResponse:
-      $ref: ./schemas/UpdateServicoResponse.yaml
-    FindServicoResponse:
-      $ref: ./schemas/FindServicoResponse.yaml
+    FindVeiculoResponse:
+      $ref: ./schemas/FindVeiculoResponse.yaml
+    ListMarcasResponse:
+      $ref: ./schemas/ListMarcasResponse.yaml
+    ListModelosResponse:
+      $ref: ./schemas/ListModelosResponse.yaml
+    ListExecucoesResponse:
+      $ref: ./schemas/ListExecucoesResponse.yaml
+    ExecucaoResponse:
+      $ref: ./schemas/ExecucaoResponse.yaml
+    DiagnosticoRequest:
+      $ref: ./schemas/DiagnosticoRequest.yaml
+    ServicoRequest:
+      $ref: ./schemas/ServicoRequest.yaml
+    ServicoResponse:
+      $ref: ./schemas/ServicoResponse.yaml
     ListServicosResponse:
       $ref: ./schemas/ListServicosResponse.yaml
-    CreateOSRequest:
-      $ref: ./schemas/CreateOSRequest.yaml
-    CreateOSResponse:
-      $ref: ./schemas/CreateOSResponse.yaml
-    FindOSResponse:
-      $ref: ./schemas/FindOSResponse.yaml
-    ListOSResponse:
-      $ref: ./schemas/ListOSResponse.yaml
-    EvaluateOSResponse:
-      $ref: ./schemas/EvaluateOSResponse.yaml
-    AddServicosRequest:
-      $ref: ./schemas/AddServicosRequest.yaml
-    AddServicosResponse:
-      $ref: ./schemas/AddServicosResponse.yaml
-    ApproveOSResponse:
-      $ref: ./schemas/ApproveOSResponse.yaml
-    ApproveOSRequest:
-      $ref: ./schemas/ApproveOSRequest.yaml
-    RequestApprovalResponse:
-      $ref: ./schemas/RequestApprovalResponse.yaml
-    CancelOSResponse:
-      $ref: ./schemas/CancelOSResponse.yaml
-    ExecuteOSResponse:
-      $ref: ./schemas/ExecuteOSResponse.yaml
-    FinalizeOSResponse:
-      $ref: ./schemas/FinalizeOSResponse.yaml
-    EntregarOSResponse:
-      $ref: ./schemas/EntregarOSResponse.yaml
+    CreatePecaRequest:
+      $ref: ./schemas/CreatePecaRequest.yaml
+    PecaResponse:
+      $ref: ./schemas/PecaResponse.yaml
+    TipoPeca:
+      $ref: ./schemas/TipoPeca.yaml
+    ListPecasResponse:
+      $ref: ./schemas/ListPecasResponse.yaml
+    UpdatePecaRequest:
+      $ref: ./schemas/UpdatePecaRequest.yaml
+    AplicacaoRequest:
+      $ref: ./schemas/AplicacaoRequest.yaml
+    CreateInsumoRequest:
+      $ref: ./schemas/CreateInsumoRequest.yaml
+    InsumoResponse:
+      $ref: ./schemas/InsumoResponse.yaml
+    TipoInsumo:
+      $ref: ./schemas/TipoInsumo.yaml
+    ListInsumosResponse:
+      $ref: ./schemas/ListInsumosResponse.yaml
+    UpdateInsumoRequest:
+      $ref: ./schemas/UpdateInsumoRequest.yaml
+    ListEstoqueResponse:
+      $ref: ./schemas/ListEstoqueResponse.yaml
+    EstoqueResponse:
+      $ref: ./schemas/EstoqueResponse.yaml
+    EstoqueMovimentacaoRequest:
+      $ref: ./schemas/EstoqueMovimentacaoRequest.yaml
+    InfoResponse:
+      $ref: ./schemas/InfoResponse.yaml
   examples:
     AuthRequest:
       $ref: ./examples/requests/AuthRequest.yaml
     AuthResponse:
       $ref: ./examples/200AuthResponse.yaml
-    FindClienteResponse:
-      $ref: ./examples/200FindClienteResponse.yaml
-    CreateClienteRequest:
-      $ref: ./examples/requests/CreateClienteRequest.yaml
-    CreateClienteResponse:
-      $ref: ./examples/201CreateClienteResponse.yaml
-    UpdateClienteRequest:
-      $ref: ./examples/requests/UpdateClienteRequest.yaml
-    UpdateClienteResponse:
-      $ref: ./examples/200UpdateClienteResponse.yaml
-    ListClientesResponse:
-      $ref: ./examples/200ListClientesResponse.yaml
-    FindVeiculoResponse:
-      $ref: ./examples/200FindVeiculoResponse.yaml
-    CreateVeiculoRequest:
-      $ref: ./examples/requests/CreateVeiculoRequest.yaml
-    CreateVeiculoResponse:
-      $ref: ./examples/201CreateVeiculoResponse.yaml
-    UpdateVeiculoRequest:
-      $ref: ./examples/requests/UpdateVeiculoRequest.yaml
-    UpdateVeiculoResponse:
-      $ref: ./examples/200UpdateVeiculoResponse.yaml
-    ListVeiculosResponse:
-      $ref: ./examples/200ListVeiculosResponse.yaml
-    ListVeiculosClienteResponse:
-      $ref: ./examples/200ListVeiculosClienteResponse.yaml
-
-    FindPecaResponse:
-      $ref: ./examples/200FindPecaResponse.yaml
-    CreatePecaRequest:
-      $ref: ./examples/requests/CreatePecaRequest.yaml
-    CreatePecaResponse:
-      $ref: ./examples/201CreatePecaResponse.yaml
-    UpdatePecaRequest:
-      $ref: ./examples/requests/UpdatePecaRequest.yaml
-    UpdatePecaResponse:
-      $ref: ./examples/200UpdatePecaResponse.yaml
-
-    FindInsumoResponse:
-      $ref: ./examples/200FindInsumoResponse.yaml
-    CreateInsumoRequest:
-      $ref: ./examples/requests/CreateInsumoRequest.yaml
-    CreateInsumoResponse:
-      $ref: ./examples/201CreateInsumoResponse.yaml
-    UpdateInsumoRequest:
-      $ref: ./examples/requests/UpdateInsumoRequest.yaml
-    UpdateInsumoResponse:
-      $ref: ./examples/200UpdateInsumoResponse.yaml
-    EstoqueMovimentacaoRequest:
-      $ref: ./examples/requests/EstoqueMovimentacaoRequest.yaml
-    EstoqueEntradaResponse:
-      $ref: ./examples/200EstoqueEntradaResponse.yaml
-    FindProdutoByEanResponse:
-      $ref: ./examples/200FindProdutoByEanResponse.yaml
-    EstoqueSaidaResponse:
-      $ref: ./examples/200EstoqueSaidaResponse.yaml
-
-    FindServicoResponse:
-      $ref: ./examples/200FindServicoResponse.yaml
-    CreateServicoRequest:
-      $ref: ./examples/requests/CreateServicoRequest.yaml
-    CreateServicoResponse:
-      $ref: ./examples/201CreateServicoResponse.yaml
-    UpdateServicoRequest:
-      $ref: ./examples/requests/UpdateServicoRequest.yaml
-    UpdateServicoResponse:
-      $ref: ./examples/200UpdateServicoResponse.yaml
-    ListServicosResponse:
-      $ref: ./examples/200ListServicosResponse.yaml
-
     CreateOSRequest:
       $ref: ./examples/requests/CreateOSRequest.yaml
     CreateOSResponse:
       $ref: ./examples/201CreateOSResponse.yaml
-    FindOSResponse:
-      $ref: ./examples/200FindOSResponse.yaml
     ListOSResponse:
       $ref: ./examples/200ListOSResponse.yaml
-    EvaluateOSResponse:
-      $ref: ./examples/200EvaluateOSResponse.yaml
-    AddServicosRequest:
-      $ref: ./examples/requests/AddServicosRequest.yaml
-    AddServicosResponse:
-      $ref: ./examples/200AddServicosResponse.yaml
-    ApproveOSResponse:
-      $ref: ./examples/200ApproveOSResponse.yaml
-    ApproveOSParcialResponse:
-      $ref: ./examples/200ApproveOSParcialResponse.yaml
-    ApproveOSAguardandoAquisicaoResponse:
-      $ref: ./examples/200ApproveOSAguardandoAquisicaoResponse.yaml
-    ApproveOSRequest:
-      $ref: ./examples/requests/ApproveOSRequest.yaml
-    RequestApprovalResponse:
-      $ref: ./examples/200RequestApprovalResponse.yaml
+    FindOSResponse:
+      $ref: ./examples/200FindOSResponse.yaml
+    SagaResponse:
+      $ref: ./examples/200SagaResponse.yaml
     CancelOSResponse:
       $ref: ./examples/200CancelOSResponse.yaml
-    ExecuteOSResponse:
-      $ref: ./examples/200ExecuteOSResponse.yaml
-    FinalizeOSResponse:
-      $ref: ./examples/200FinalizeOSResponse.yaml
+    CancelandoOSResponse:
+      $ref: ./examples/202CancelOSResponse.yaml
     EntregarOSEntregueResponse:
       $ref: ./examples/200EntregarOSEntregueResponse.yaml
     EntregarOSDevolvidoResponse:
       $ref: ./examples/200EntregarOSDevolvidoResponse.yaml
+    ApproveOSRequest:
+      $ref: ./examples/requests/ApproveOSRequest.yaml
+    OrcamentoAprovadoResponse:
+      $ref: ./examples/200OrcamentoAprovadoResponse.yaml
+    RecusarOrcamentoRequest:
+      $ref: ./examples/requests/RecusarOrcamentoRequest.yaml
+    OrcamentoRecusadoResponse:
+      $ref: ./examples/200OrcamentoRecusadoResponse.yaml
+    OrcamentoResponse:
+      $ref: ./examples/200OrcamentoResponse.yaml
+    PagamentoResponse:
+      $ref: ./examples/200PagamentoResponse.yaml
+    CreateClienteRequest:
+      $ref: ./examples/requests/CreateClienteRequest.yaml
+    CreateClienteResponse:
+      $ref: ./examples/201CreateClienteResponse.yaml
+    ListClientesResponse:
+      $ref: ./examples/200ListClientesResponse.yaml
+    UpdateClienteRequest:
+      $ref: ./examples/requests/UpdateClienteRequest.yaml
+    UpdateClienteResponse:
+      $ref: ./examples/200UpdateClienteResponse.yaml
+    FindClienteResponse:
+      $ref: ./examples/200FindClienteResponse.yaml
+    ListVeiculosClienteResponse:
+      $ref: ./examples/200ListVeiculosClienteResponse.yaml
+    CreateVeiculoRequest:
+      $ref: ./examples/requests/CreateVeiculoRequest.yaml
+    CreateVeiculoResponse:
+      $ref: ./examples/201CreateVeiculoResponse.yaml
+    ListVeiculosResponse:
+      $ref: ./examples/200ListVeiculosResponse.yaml
+    UpdateVeiculoRequest:
+      $ref: ./examples/requests/UpdateVeiculoRequest.yaml
+    UpdateVeiculoResponse:
+      $ref: ./examples/200UpdateVeiculoResponse.yaml
+    FindVeiculoResponse:
+      $ref: ./examples/200FindVeiculoResponse.yaml
+    ListMarcasResponse:
+      $ref: ./examples/200ListMarcasResponse.yaml
+    ListModelosResponse:
+      $ref: ./examples/200ListModelosResponse.yaml
+    ListExecucoesResponse:
+      $ref: ./examples/200ListExecucoesResponse.yaml
+    ExecucaoResponse:
+      $ref: ./examples/200ExecucaoResponse.yaml
+    DiagnosticoRequest:
+      $ref: ./examples/requests/DiagnosticoRequest.yaml
+    ServicoRequest:
+      $ref: ./examples/requests/ServicoRequest.yaml
+    ServicoResponse:
+      $ref: ./examples/200ServicoResponse.yaml
+    ListServicosResponse:
+      $ref: ./examples/200ListServicosResponse.yaml
+    CreatePecaRequest:
+      $ref: ./examples/requests/CreatePecaRequest.yaml
+    PecaResponse:
+      $ref: ./examples/200PecaResponse.yaml
+    ListPecasResponse:
+      $ref: ./examples/200ListPecasResponse.yaml
+    UpdatePecaRequest:
+      $ref: ./examples/requests/UpdatePecaRequest.yaml
+    AplicacaoRequest:
+      $ref: ./examples/requests/AplicacaoRequest.yaml
+    CreateInsumoRequest:
+      $ref: ./examples/requests/CreateInsumoRequest.yaml
+    InsumoResponse:
+      $ref: ./examples/200InsumoResponse.yaml
+    ListInsumosResponse:
+      $ref: ./examples/200ListInsumosResponse.yaml
+    UpdateInsumoRequest:
+      $ref: ./examples/requests/UpdateInsumoRequest.yaml
+    ListEstoqueResponse:
+      $ref: ./examples/200ListEstoqueResponse.yaml
+    EstoqueResponse:
+      $ref: ./examples/200EstoqueResponse.yaml
+    EstoqueMovimentacaoRequest:
+      $ref: ./examples/requests/EstoqueMovimentacaoRequest.yaml
+    InfoResponse:
+      $ref: ./examples/200InfoResponse.yaml
 
   responses:
     '204':
