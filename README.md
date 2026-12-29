@@ -45,18 +45,21 @@ e o status da OS muda logo depois. Acompanhe em `GET /ordensDeServico/{osId}`.
 |-------|------------|--------------|
 | `POST /ordensDeServico` | Equipe | `RECEBIDA`, depois `EM_DIAGNOSTICO` |
 | `POST /execucoes/{osId}/diagnostico` | Equipe | `AGUARDANDO_APROVACAO`, com o orçamento enviado por e-mail |
-| `POST /ordensDeServico/{osId}/aprovar` ou o link do e-mail | Cliente | Reserva as peças. `AGUARDANDO_PAGAMENTO`, ou `AGUARDANDO_AQUISICAO` se faltar peça |
-| Link do e-mail de compras (`/aquisicao/{osId}`) | Almoxarifado | `AGUARDANDO_PAGAMENTO`, só quando faltou peça |
-| Pagamento no link do Mercado Pago | Cliente | `APROVADA`, quando o webhook confirma |
+| `POST /ordensDeServico/{osId}/aprovar` ou o link do e-mail | Cliente | Reserva as peças. `APROVADA`, ou `AGUARDANDO_AQUISICAO` se faltar peça |
+| Link do e-mail de compras (`/aquisicao/{osId}`) | Almoxarifado | `APROVADA`, só quando faltou peça |
 | `POST /execucoes/{osId}/iniciar` | Equipe | `EM_EXECUCAO` |
-| `POST /execucoes/{osId}/finalizar` | Equipe | `FINALIZADA`, com baixa no estoque |
+| `POST /execucoes/{osId}/finalizar` | Equipe | `FINALIZADA`, com baixa no estoque. Depois `AGUARDANDO_PAGAMENTO`, com o link enviado por e-mail |
+| Pagamento no link do Mercado Pago (`GET /pagamentos/{osId}`) | Cliente | `PAGA`, quando o webhook confirma |
 | `POST /ordensDeServico/{osId}/entregar` | Equipe | `ENTREGUE`, com nota fiscal. Se a OS foi cancelada, `DEVOLVIDO` |
 
 ### Cancelamento
 
-A OS é cancelada quando o cliente recusa o orçamento, a aquisição é recusada, o pagamento falha, um prazo vence
+A OS é cancelada quando o cliente recusa o orçamento, a aquisição é recusada, o prazo de um dos dois vence
 ou a equipe chama `POST /ordensDeServico/{osId}/cancelar`. A saga desfaz o que já foi feito, na ordem inversa:
-libera a reserva de estoque, cancela a cobrança ou estorna o pagamento, e a OS termina `CANCELADA`.
+tira a OS da fila, libera a reserva de estoque e cancela o orçamento, e a OS termina `CANCELADA`.
+
+Com o serviço finalizado não há mais cancelamento. Pagamento recusado pode ser tentado de novo no mesmo link,
+link vencido é renovado, e o veículo só é entregue com a OS `PAGA`.
 
 ### Estoque
 

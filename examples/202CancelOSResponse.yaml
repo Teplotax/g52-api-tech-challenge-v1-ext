@@ -1,6 +1,6 @@
 value:
   id: 1
-  status: "AGUARDANDO_PAGAMENTO"
+  status: "APROVADA"
   clienteId: 1
   clienteNomeSocial: "Maria Oliveira"
   clienteDocumento: "55563271064"
@@ -19,5 +19,5 @@ value:
       createdAt: "2026-12-22T11:00:00"
     - status: "AGUARDANDO_APROVACAO"
       createdAt: "2026-12-22T12:00:00"
-    - status: "AGUARDANDO_PAGAMENTO"
+    - status: "APROVADA"
       createdAt: "2026-12-22T13:00:00"
