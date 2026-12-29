@@ -77,6 +77,9 @@ enum:
   - ROLAMENTO_EMBREAGEM
   - HOMOCINETICA
 
+  # Ar-condicionado
+  - COMPRESSOR_AR
+
   # Limpeza
   - PALHETA_LIMPADOR
   - MOTOR_LIMPADOR

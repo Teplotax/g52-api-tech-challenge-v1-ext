@@ -2441,11 +2441,32 @@ paths:
         - Serviços
       summary: Listar serviços
       description: |
-        Catálogo completo, sem paginação.
+        Catálogo de serviços, com busca por nome.
       operationId: get/servicos
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
         - $ref: "#/components/parameters/authorization"
+        - name: nome
+          in: query
+          description: Parte do nome, sem diferenciar acento nem maiúscula
+          required: false
+          schema:
+            type: string
+        - name: page
+          in: query
+          description: Número da página
+          required: false
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          description: Serviços por página, no máximo 100
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         "200":
           description: Serviços listados
@@ -2456,6 +2477,8 @@ paths:
               examples:
                 ListServicosResponse:
                   $ref: "#/components/examples/ListServicosResponse"
+        "400":
+          $ref: "#/components/responses/400"
         "401":
           $ref: "#/components/responses/401"
         "403":
@@ -2710,7 +2733,7 @@ paths:
         - Peças
       summary: Listar peças
       description: |
-        Lista sem as aplicações, que vêm na consulta por SKU.
+        Busca por tipo, nome e modelo do veículo. Lista sem as aplicações, que vêm na consulta por SKU.
       operationId: get/pecas
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
@@ -2721,6 +2744,39 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/TipoPeca"
+        - name: nome
+          in: query
+          description: Parte do nome, sem diferenciar acento nem maiúscula
+          required: false
+          schema:
+            type: string
+        - name: modeloId
+          in: query
+          description: Só o que serve neste modelo (`id` de `/marcas/{marcaId}/modelos`)
+          required: false
+          schema:
+            type: integer
+        - name: ano
+          in: query
+          description: Ano do veículo, junto com o `modeloId`
+          required: false
+          schema:
+            type: integer
+        - name: page
+          in: query
+          description: Número da página
+          required: false
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          description: Peças por página, no máximo 100
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         "200":
           description: Itens listados
@@ -2737,6 +2793,8 @@ paths:
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
+        "422":
+          $ref: "#/components/responses/422"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -3119,7 +3177,7 @@ paths:
         - Insumos
       summary: Listar insumos
       description: |
-        Lista sem as aplicações, que vêm na consulta por SKU.
+        Busca por tipo, nome e modelo do veículo. Lista sem as aplicações, que vêm na consulta por SKU.
       operationId: get/insumos
       parameters:
         - $ref: "#/components/parameters/x_correlationid"
@@ -3130,6 +3188,39 @@ paths:
           required: false
           schema:
             $ref: "#/components/schemas/TipoInsumo"
+        - name: nome
+          in: query
+          description: Parte do nome, sem diferenciar acento nem maiúscula
+          required: false
+          schema:
+            type: string
+        - name: modeloId
+          in: query
+          description: Só o que serve neste modelo (`id` de `/marcas/{marcaId}/modelos`)
+          required: false
+          schema:
+            type: integer
+        - name: ano
+          in: query
+          description: Ano do veículo, junto com o `modeloId`
+          required: false
+          schema:
+            type: integer
+        - name: page
+          in: query
+          description: Número da página
+          required: false
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          description: Insumos por página, no máximo 100
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         "200":
           description: Itens listados
@@ -3146,6 +3237,8 @@ paths:
           $ref: "#/components/responses/401"
         "403":
           $ref: "#/components/responses/403"
+        "422":
+          $ref: "#/components/responses/422"
         "500":
           $ref: "#/components/responses/500"
         "503":
@@ -3483,6 +3576,21 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: page
+          in: query
+          description: Número da página
+          required: false
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          description: Itens por página, no máximo 100
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         "200":
           description: Saldos listados

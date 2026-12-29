@@ -37,6 +37,13 @@ enum:
   - GAS_AR_CONDICIONADO
   - NITROGENIO
 
+  # Ar-condicionado
+  - OLEO_COMPRESSOR
+  - HIGIENIZADOR_AR
+
+  # Rodas
+  - CONTRAPESO_RODA
+
   # Soldagem e reparo
   - SOLDA_ESTANHO
   - FLUXO_SOLDA
