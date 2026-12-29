@@ -2,7 +2,12 @@ type: object
 properties:
   message:
     type: string
-    description: "Error message"
+    description: Mensagem de erro
+  messages:
+    type: array
+    description: Erros de validação, um por campo; vem no lugar de message
+    items:
+      type: string
   exceptionType:
     type: string
-    description: "Exception type"
+    description: Tipo do erro

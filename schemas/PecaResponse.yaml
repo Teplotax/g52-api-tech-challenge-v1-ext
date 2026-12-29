@@ -1,0 +1,35 @@
+type: object
+properties:
+  sku:
+    type: string
+    description: Código do item, de 3 a 50 letras maiúsculas, números, _ ou -
+    pattern: '^[A-Z0-9_-]{3,50}$'
+  ean:
+    type: string
+    description: Código de barras EAN-13
+  nome:
+    type: string
+    description: Nome do item
+  tipoPeca:
+    $ref: ./TipoPeca.yaml
+  preco:
+    type: number
+    format: decimal
+    description: Preço unitário
+  estoque:
+    type: integer
+    description: Estoque real
+  reservado:
+    type: integer
+    description: Quantidade reservada para OS aprovadas
+  disponivel:
+    type: integer
+    description: Estoque real menos o reservado
+  estoqueMinimo:
+    type: integer
+    description: Estoque mínimo
+  aplicacoes:
+    type: array
+    description: Modelos e anos em que o item serve
+    items:
+      $ref: ./AplicacaoRequest.yaml

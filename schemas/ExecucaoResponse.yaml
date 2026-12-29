@@ -1,0 +1,131 @@
+type: object
+properties:
+  osId:
+    type: integer
+    format: int64
+    description: Identificador da OS
+  status:
+    type: string
+    description: Status da execução
+    enum:
+      - EM_DIAGNOSTICO
+      - DIAGNOSTICADA
+      - AGUARDANDO_AQUISICAO
+      - AQUISICAO_RECUSADA
+      - RESERVADA
+      - NA_FILA
+      - EM_EXECUCAO
+      - FINALIZADA
+      - CANCELADA
+      - ENCERRADA
+  veiculo:
+    type: object
+    properties:
+      placa:
+        type: string
+        description: Placa
+      modeloId:
+        type: integer
+        format: int64
+        description: Identificador do modelo
+      modelo:
+        type: string
+        description: Modelo
+      ano:
+        type: integer
+        description: Ano
+  observacoes:
+    type: string
+    description: Sintomas ou observações do mecânico
+  servicos:
+    type: array
+    description: Serviços do diagnóstico
+    items:
+      type: object
+      properties:
+        servicoId:
+          type: integer
+          format: int64
+          description: Identificador do serviço no catálogo
+        nome:
+          type: string
+          description: Nome do serviço
+        horasTecnicas:
+          type: number
+          format: decimal
+          description: Horas técnicas
+        precoHoras:
+          type: number
+          format: decimal
+          description: Preço da mão de obra
+        itens:
+          type: array
+          description: Peças e insumos
+          items:
+            type: object
+            properties:
+              sku:
+                type: string
+                description: SKU do item
+              nome:
+                type: string
+                description: Nome do item
+              tipo:
+                type: string
+                description: Tipo do item
+                enum:
+                  - PECA
+                  - INSUMO
+              quantidade:
+                type: integer
+                description: Quantidade
+              precoUnitario:
+                type: number
+                format: decimal
+                description: Preço unitário
+        total:
+          type: number
+          format: decimal
+          description: Total do serviço
+  total:
+    type: number
+    format: decimal
+    description: Total do diagnóstico
+  aprovados:
+    type: array
+    description: Ids dos serviços aprovados
+    items:
+      type: integer
+      format: int64
+  faltantes:
+    type: array
+    description: Itens sem estoque, em AGUARDANDO_AQUISICAO
+    items:
+      type: object
+      properties:
+        sku:
+          type: string
+          description: SKU do item
+        nome:
+          type: string
+          description: Nome do item
+        necessario:
+          type: integer
+          description: Quantidade necessária
+        disponivel:
+          type: integer
+          description: Quantidade disponível
+        comprar:
+          type: integer
+          description: Quantidade a comprar
+  motivo:
+    type: string
+    description: Motivo do cancelamento
+  criadaEm:
+    type: string
+    format: date-time
+    description: Quando chegou do OS Service
+  atualizadaEm:
+    type: string
+    format: date-time
+    description: Última mudança

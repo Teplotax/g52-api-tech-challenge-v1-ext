@@ -2,7 +2,6 @@ type: object
 required:
   - placa
   - tagChave
-  - servicosDesejados
 properties:
   placa:
     type: string
@@ -10,12 +9,8 @@ properties:
   sintomas:
     type: string
     description: Descrição dos sintomas relatados
+    maxLength: 2000
   tagChave:
     type: string
-    description: Tag chave da OS
-  servicosDesejados:
-    type: array
-    description: Lista de IDs dos serviços desejados
-    items:
-      type: integer
-      format: int64
+    description: Tag da chave na oficina
+    maxLength: 50

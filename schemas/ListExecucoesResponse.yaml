@@ -1,0 +1,4 @@
+type: array
+description: Execuções, na ordem de chegada
+items:
+  $ref: ./ExecucaoResponse.yaml
