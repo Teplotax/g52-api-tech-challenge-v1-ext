@@ -18,10 +18,11 @@ properties:
             - EM_DIAGNOSTICO
             - AGUARDANDO_APROVACAO
             - AGUARDANDO_AQUISICAO
-            - AGUARDANDO_PAGAMENTO
             - APROVADA
             - EM_EXECUCAO
             - FINALIZADA
+            - AGUARDANDO_PAGAMENTO
+            - PAGA
             - ENTREGUE
             - CANCELADA
             - DEVOLVIDO
