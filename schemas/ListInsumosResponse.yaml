@@ -1,4 +1,20 @@
-type: array
-description: Insumos, sem as aplicações
-items:
-  $ref: ./InsumoResponse.yaml
+type: object
+properties:
+  content:
+    type: array
+    description: Insumos da página, sem as aplicações
+    items:
+      $ref: ./InsumoResponse.yaml
+  page:
+    type: integer
+    description: Número da página atual
+  size:
+    type: integer
+    description: Tamanho da página
+  totalElements:
+    type: integer
+    format: int64
+    description: Total de elementos
+  totalPages:
+    type: integer
+    description: Total de páginas
