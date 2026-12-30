@@ -1,0 +1,82 @@
+type: object
+properties:
+  id:
+    type: string
+    format: uuid
+    description: Identificador da saga (sagaId das mensagens)
+  osId:
+    type: integer
+    format: int64
+    description: Identificador da OS
+  estado:
+    type: string
+    description: Estado da saga
+    enum:
+      - EM_ANDAMENTO
+      - COMPENSANDO
+      - CONCLUIDA
+      - COMPENSADA
+      - FALHA_COMPENSACAO
+  passoAtual:
+    type: string
+    description: Passo que a saga está esperando
+    enum:
+      - INICIAR_DIAGNOSTICO
+      - DIAGNOSTICO
+      - GERAR_ORCAMENTO
+      - APROVACAO
+      - RESERVA
+      - AQUISICAO
+      - COBRANCA
+      - PAGAMENTO
+      - LIBERACAO
+      - INICIO_EXECUCAO
+      - EXECUCAO
+      - FIM
+  prazo:
+    type: string
+    format: date-time
+    description: Quando o passo vence, se tiver prazo
+  compensacoesPendentes:
+    type: array
+    description: Compensações que ainda faltam
+    items:
+      type: string
+  motivo:
+    type: string
+    description: Motivo do cancelamento, se houver
+  criadoEm:
+    type: string
+    format: date-time
+    description: Início da saga
+  atualizadoEm:
+    type: string
+    format: date-time
+    description: Última mudança
+  eventos:
+    type: array
+    description: Comandos e respostas, na ordem
+    items:
+      type: object
+      properties:
+        tipo:
+          type: string
+          description: Tipo do evento
+          enum:
+            - COMANDO
+            - RESPOSTA
+            - COMPENSACAO
+        mensagem:
+          type: string
+          description: Tipo da mensagem
+        messageId:
+          type: string
+          format: uuid
+          description: Identificador da mensagem
+        payload:
+          type: object
+          description: Conteúdo da mensagem, muda conforme o tipo
+        ocorridoEm:
+          type: string
+          format: date-time
+          description: Quando aconteceu

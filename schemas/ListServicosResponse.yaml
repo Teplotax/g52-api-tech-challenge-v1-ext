@@ -2,35 +2,9 @@ type: object
 properties:
   content:
     type: array
-    description: Lista de serviços da página atual
+    description: Serviços da página
     items:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-          description: Identificador do serviço
-        nome:
-          type: string
-          description: Nome do serviço
-        horasTecnicas:
-          type: number
-          format: decimal
-          description: Quantidade de horas técnicas do serviço
-        insumos:
-          type: array
-          items:
-            type: string
-            description: Tipo do insumo (enum TipoInsumo)
-        pecas:
-          type: array
-          items:
-            type: object
-            properties:
-              tipoPeca:
-                type: string
-              quantidade:
-                type: integer
+      $ref: ./ServicoResponse.yaml
   page:
     type: integer
     description: Número da página atual

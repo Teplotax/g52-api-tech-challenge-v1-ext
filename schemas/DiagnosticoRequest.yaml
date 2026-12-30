@@ -1,0 +1,15 @@
+type: object
+required:
+  - servicos
+properties:
+  servicos:
+    type: array
+    description: Ids dos serviços do catálogo que o veículo precisa
+    minItems: 1
+    items:
+      type: integer
+      format: int64
+  observacoes:
+    type: string
+    description: Observações do mecânico
+    maxLength: 2000

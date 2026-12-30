@@ -10,10 +10,6 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "app_base_url" {
-  type        = string
-}
-
 # lambdas do ambiente (repo g52-lambda-tech-challenge), viram stage variables
 variable "auth_function_name" {
   type        = string

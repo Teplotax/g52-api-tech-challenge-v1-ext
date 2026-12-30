@@ -1,0 +1,67 @@
+type: object
+properties:
+  id:
+    type: integer
+    format: int64
+    description: Identificador do pagamento
+  osId:
+    type: integer
+    format: int64
+    description: Identificador da OS
+  status:
+    type: string
+    description: Status do pagamento
+    enum:
+      - PENDENTE
+      - APROVADO
+      - RECUSADO
+      - CANCELADO
+      - ESTORNADO
+  valor:
+    type: number
+    format: decimal
+    description: Valor cobrado
+  link:
+    type: string
+    description: Link de pagamento do Mercado Pago
+  mpPagamentoId:
+    type: string
+    description: Identificador do pagamento no Mercado Pago
+  metodo:
+    type: string
+    description: Meio de pagamento
+  detalhe:
+    type: string
+    description: Detalhe do status
+  expiraEm:
+    type: string
+    format: date-time
+    description: Validade do link
+  criadoEm:
+    type: string
+    format: date-time
+    description: Quando a cobrança foi criada
+  atualizadoEm:
+    type: string
+    format: date-time
+    description: Última mudança
+  estornos:
+    type: array
+    description: Estornos do pagamento
+    items:
+      type: object
+      properties:
+        mpEstornoId:
+          type: string
+          description: Identificador do estorno no Mercado Pago
+        valor:
+          type: number
+          format: decimal
+          description: Valor estornado
+        motivo:
+          type: string
+          description: Motivo
+        criadoEm:
+          type: string
+          format: date-time
+          description: Quando foi estornado

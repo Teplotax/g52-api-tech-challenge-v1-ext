@@ -1,8 +1,5 @@
-summary: Exemplo de request para criação de uma peça
 value:
-  preco: 18.84
-
-  aplicacoes:
-    - modeloId: 4
-      anoInicio: 2006
-      anoFim: 2015
+  ean: "7891234560016"
+  nome: "Pastilha de freio dianteira"
+  preco: 60.0
+  estoqueMinimo: 4

@@ -1,23 +1,16 @@
 value:
   id: 1
-  status: CANCELADA
+  status: "CANCELADA"
   clienteId: 1
-  clienteNomeSocial: João Silva
-  clienteDocumento: 123.456.789-00
+  clienteNomeSocial: "Maria Oliveira"
+  clienteDocumento: "55563271064"
   veiculoId: 1
-  veiculoPlaca: ABC1D23
-  complexidade: MEDIA
-  sintomas: Barulho ao frear e vibração no volante em altas velocidades
-  tagChave: "001"
-  criadaEm: "2024-06-01T10:00:00"
-  precoTotal: 810.00
-  precoTotalAprovado: null
+  veiculoPlaca: "FSC1123"
+  sintomas: "Barulho ao frear"
+  tagChave: "A12"
+  criadaEm: "2026-12-22T10:00:00"
   historico:
-    - status: RECEBIDA
-      createdAt: "2024-06-01T10:00:00"
-    - status: EM_DIAGNOSTICO
-      createdAt: "2024-06-01T11:30:00"
-    - status: AGUARDANDO_APROVACAO
-      createdAt: "2024-06-01T14:00:00"
-    - status: CANCELADA
-      createdAt: "2024-06-01T16:00:00"
+    - status: "RECEBIDA"
+      createdAt: "2026-12-22T10:00:00"
+    - status: "CANCELADA"
+      createdAt: "2026-12-22T11:00:00"

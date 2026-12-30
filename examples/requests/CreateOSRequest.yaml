@@ -1,7 +1,4 @@
 value:
-  placa: ABC1D23
-  sintomas: Barulho ao frear e vibração no volante em altas velocidades
-  tagChave: "001"
-  servicosDesejados:
-    - 1
-    - 2
+  placa: "FSC1123"
+  sintomas: "Barulho ao frear"
+  tagChave: "A12"
