@@ -68,15 +68,28 @@ jobs:
           echo "DESTROY=$DESTROY" >> $GITHUB_OUTPUT
           echo "ENV=${{ inputs.environment }} API_NAME=$API_NAME APIGW_ID=$APIGW_ID DESTROY=$DESTROY"
 
-      # urls das nlbs publicadas pelo pipeline da app no ambiente do github
-      - name: Override app_base_url / mailpit_base_url from environment variables
+      # um alb por ambiente, criado pelo ingress dos serviços. Sem ele o contrato sobe do mesmo jeito,
+      # e o deploy de cada serviço grava o albHost quando o alb existir
+      - name: Find ALB
+        if: ${{ !inputs.plan_only && steps.flags.outputs.DESTROY != 'true' }}
         run: |
-          if [ "${{ steps.flags.outputs.DESTROY }}" != "true" ] && [ -z "${{ vars.APP_BASE_URL }}" ]; then
-            echo "APP_BASE_URL vazio no ambiente ${{ inputs.environment }}: rode o deploy da app desse ambiente antes" >&2
-            exit 1
-          fi
-          sed -i "s|^app_base_url.*|app_base_url        = \"${{ vars.APP_BASE_URL }}\"|" $TFVARS
-          sed -i "s|^mailpit_base_url.*|mailpit_base_url    = \"${{ vars.MAILPIT_BASE_URL }}\"|" $TFVARS
+          ALB=""
+          for ARN in $(aws elbv2 describe-load-balancers --query "LoadBalancers[?Type=='application'].LoadBalancerArn" --output text); do
+            STACK=$(aws elbv2 describe-tags --resource-arns "$ARN" \
+              --query "TagDescriptions[0].Tags[?Key=='ingress.k8s.aws/stack'].Value | [0]" --output text)
+            if [ "$STACK" == "g52-${{ inputs.environment }}" ]; then
+              ALB=$(aws elbv2 describe-load-balancers --load-balancer-arns "$ARN" --query "LoadBalancers[0].DNSName" --output text)
+              break
+            fi
+          done
+          echo "ALB=$ALB" >> $GITHUB_ENV
+          echo "alb: ${ALB:-nenhum no ambiente ${{ inputs.environment }}}"
+
+      # sem mailpit no ambiente a rota /mailpit só responde erro
+      - name: Override mailpit_base_url from environment variables
+        run: |
+          MAILPIT="${{ vars.MAILPIT_BASE_URL }}"
+          sed -i "s|^mailpit_base_url.*|mailpit_base_url    = \"${MAILPIT:-http://mailpit.invalid}\"|" $TFVARS
 
       - name: Bundle and resolve OpenAPI spec
         run: |
@@ -115,9 +128,10 @@ jobs:
           # (a cópia publicada na documentação continua com o título original)
           jq --arg name "${{ steps.flags.outputs.API_NAME }}" '.info.title = $name' infra/openapi-resolved.json > openapi-import.json
 
+          # overwrite tira da api as rotas que saíram do contrato; os stages já publicados não mudam
           aws apigateway put-rest-api \
             --rest-api-id "${{ steps.flags.outputs.APIGW_ID }}" \
-            --mode merge \
+            --mode overwrite \
             --body fileb://openapi-import.json
 
       - name: Terraform Init
@@ -152,6 +166,19 @@ jobs:
         if: ${{ !inputs.plan_only && steps.flags.outputs.DESTROY != 'true' }}
         working-directory: infra
         run: terraform apply -auto-approve -var-file=inventories/${{ inputs.environment }}/terraform.tfvars
+
+      - name: Update albHost on stage
+        if: ${{ !inputs.plan_only && steps.flags.outputs.DESTROY != 'true' }}
+        run: |
+          if [ -z "$ALB" ]; then
+            echo "::warning::sem alb em ${{ inputs.environment }}, as rotas respondem erro até o deploy dos serviços"
+            exit 0
+          fi
+          aws apigateway update-stage \
+            --rest-api-id "${{ steps.flags.outputs.APIGW_ID }}" \
+            --stage-name "${{ inputs.environment }}" \
+            --patch-operations "op=replace,path=/variables/albHost,value=$ALB" > /dev/null
+          echo "albHost: \`$ALB\`" >> $GITHUB_STEP_SUMMARY
 
       - name: Upload OpenAPI resolved spec
         uses: actions/upload-artifact@v4

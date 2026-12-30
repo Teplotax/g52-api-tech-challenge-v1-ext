@@ -1,0 +1,12 @@
+type: array
+description: Modelos da marca
+items:
+  type: object
+  properties:
+    id:
+      type: integer
+      format: int64
+      description: Identificador
+    nome:
+      type: string
+      description: Nome
